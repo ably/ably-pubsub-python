@@ -19,6 +19,7 @@ from ably.pubsub.types.message import (
     make_single_message_response_handler,
     validate_message_size,
 )
+from ably.pubsub.types.messagepatch import check_channel_not_encrypted, check_patches_to_send
 from ably.pubsub.types.operations import MessageOperation, PublishResult, UpdateDeleteResult
 from ably.pubsub.types.presence import Presence
 from ably.pubsub.util.crypto import get_cipher
@@ -197,6 +198,9 @@ class Channel:
             version=version,
             extras=message.extras,
             annotations=message.annotations,
+            # Only a patch carries patches: a received message.patch passed to update, delete or append
+            # must not send its changes along.
+            patches=message.patches if action == MessageAction.MESSAGE_PATCH else None,
         )
 
         # Encrypt if needed
@@ -264,6 +268,27 @@ class Channel:
         - UpdateDeleteResult containing the version serial of the appended message.
         """
         return await self._send_update(message, MessageAction.MESSAGE_APPEND, operation, params)
+
+    async def patch_message(self, message: Message, operation: MessageOperation = None, params: dict = None):
+        """Patches an existing message on the channel: changes parts of its data at JSON
+        Pointer paths, and its headers, without sending the whole message.
+
+        Parameters:
+        - message: Message object with a serial field, and the changes in its patches field, a
+          MessagePatches. Its other fields are sent as they are.
+        - operation: Optional MessageOperation containing description and metadata for the patch.
+        - params: Optional dict of query parameters.
+
+        Returns:
+        - UpdateDeleteResult containing the version serial of the patched message.
+
+        Raises:
+        - AblyException with code 40000 if the channel has encryption enabled, as patches cannot be
+          encrypted.
+        """
+        check_channel_not_encrypted(self.cipher)
+        check_patches_to_send(message)
+        return await self._send_update(message, MessageAction.MESSAGE_PATCH, operation, params)
 
     async def get_message(self, serial_or_message):
         """Retrieves a single message by its serial.
