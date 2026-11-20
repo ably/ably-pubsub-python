@@ -62,11 +62,16 @@ class EncodeDataMixin:
                     data = bytearray(data)
                 continue
             if encoding == 'json':
-                if isinstance(data, bytes):
-                    data = data.decode()
                 if isinstance(data, list) or isinstance(data, dict):
                     continue
-                data = json.loads(data)
+                try:
+                    text = data.decode() if isinstance(data, (bytes, bytearray)) else data
+                    data = json.loads(text)
+                except (TypeError, ValueError) as e:
+                    # RSL6b: left as it is, with the encoding that remains.
+                    log.error(f'Message cannot be decoded. Invalid JSON payload: {e}')
+                    encoding_list.append(encoding)
+                    break
             elif encoding == 'base64':
                 try:
                     data = bytearray(base64.b64decode(data)) if isinstance(data, bytes) \
