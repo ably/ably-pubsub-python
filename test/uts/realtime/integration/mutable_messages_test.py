@@ -1,6 +1,6 @@
 """Derived from uts/realtime/integration/mutable_messages.md in ably/specification.
 
-Spec points: RTL28, RTL31, RTL32, RTAN1, RTAN2, RTAN4
+Spec points: RTL28, RTL31, RTL32, RTL32f, TM2v, TM9, MPD4, RTAN1, RTAN2, RTAN4
 
 The realtime counterpart of `rest/integration/mutable_messages_test.py`: the mutations
 travel as MESSAGE and ANNOTATION ProtocolMessages over the websocket rather than as HTTP
@@ -18,6 +18,8 @@ implementation, so they read the message store over HTTP and see it only once it
 consistent; the two polls below are the specification's `poll_until_success` around them.
 """
 
+import json
+
 from ably.pubsub.realtime.connection import ConnectionState
 from ably.pubsub.request.paginatedresult import PaginatedResult
 from ably.pubsub.types.annotation import Annotation, AnnotationAction
@@ -25,6 +27,12 @@ from ably.pubsub.types.channelmode import ChannelMode
 from ably.pubsub.types.channeloptions import ChannelOptions
 from ably.pubsub.types.channelstate import ChannelState
 from ably.pubsub.types.message import Message, MessageAction
+from ably.pubsub.types.messagepatch import (
+    MessagePatchDataOperation,
+    MessagePatches,
+    MessagePatchExtras,
+    MessagePatchHeaderOperation,
+)
 from ably.pubsub.types.operations import MessageOperation, UpdateDeleteResult
 from ably.pubsub.util.exceptions import AblyException
 from test.uts.helpers.client import (
@@ -43,6 +51,11 @@ REACTION_TYPE = 'com.ably.reactions'
 # eventually consistent, so a serial-scoped read answers 404, or answers with the version
 # before the one being waited for, until the write has landed.
 STORE_TIMEOUT = 20.0
+
+# The JSON text the patch-json-text specifications publish, and the text their patch gives,
+# keeping every character the operations do not change.
+ORIGINAL_TEXT = '{ "content" : [ {"text":"Hel"} ], "tmp": 1, "n": 1.0 }'
+PATCHED_TEXT = '{ "content" : [ {"text":"Hello \\"world\\""},"end" ], "n": 1.0,"obj":{"spaced":1} }'
 
 # The modes the specification gives the two ends of the annotation tests.
 PUBLISHER_MODES = [
@@ -77,6 +90,21 @@ async def await_messages(received_messages, count, description):
     """The specification's `poll_until(received_messages.length >= count)`."""
     await wall_clock_poll_until(
         lambda: len(received_messages) >= count, interval=0.2, description=description)
+
+
+async def poll_version(channel, serial, version_serial, description):
+    """The specification's `poll_until_success` around `getMessage`, until the message is at
+    `version_serial`. Only the store's 404 is swallowed, as in the other reads here."""
+    async def at_version():
+        try:
+            message = await channel.get_message(serial)
+        except AblyException as error:
+            if error.status_code == 404:
+                return None
+            raise
+        return message if message.version.serial == version_serial else None
+
+    return await wall_clock_poll_until(at_version, timeout=STORE_TIMEOUT, description=description)
 
 
 # UTS: realtime/integration/RTL32/update-message-observed-0
@@ -245,6 +273,156 @@ async def test_rtl32_full_mutation_lifecycle(realtime_sandbox, use_binary_protoc
 
     assert received_messages[3].action == MessageAction.MESSAGE_DELETE
     assert received_messages[3].serial == serial
+
+
+# UTS: realtime/integration/RTL32/patch-message-observed-4
+async def test_rtl32_patch_message_observed(realtime_sandbox, use_binary_protocol):
+    channel_name = mutable_channel_name('rt-patch')
+    client_a, client_b = await connected_pair(realtime_sandbox.key_str, use_binary_protocol)
+
+    channel_a = client_a.channels.get(channel_name)
+    channel_b = client_b.channels.get(channel_name)
+
+    await channel_b.attach()
+
+    received_messages = []
+    await channel_b.subscribe(lambda msg: received_messages.append(msg))
+
+    await channel_a.attach()
+
+    await channel_a.publish(Message(
+        name='patchable',
+        data={'content': [{'text': 'Hel'}], 'status': 'draft', 'tmp': True},
+        extras={'headers': {'draft': 'true', 'author': 'a'}},
+    ))
+
+    await await_messages(received_messages, 1, 'client B to receive the original')
+
+    original = received_messages[0]
+    serial = original.serial
+
+    patch_result = await channel_a.patch_message(
+        Message(serial=serial, patches=MessagePatches(
+            data=[
+                MessagePatchDataOperation('append', path='/content/0/text', data='lo'),
+                MessagePatchDataOperation('set', path='/status', data='done'),
+                MessagePatchDataOperation('set', path='/count', data=2),
+                MessagePatchDataOperation('set', path='/content/-', data={'text': 'world'}),
+                MessagePatchDataOperation('remove', path='/tmp'),
+            ],
+            extras=MessagePatchExtras(headers=[
+                MessagePatchHeaderOperation('set', 'status', 'complete'),
+                MessagePatchHeaderOperation('remove', 'draft'),
+            ]),
+        )),
+        operation=MessageOperation(description='patched content'))
+
+    await await_messages(received_messages, 2, 'client B to receive the patch')
+
+    patch_msg = received_messages[1]
+
+    patched = original.apply_patch(patch_msg)
+
+    stored = await poll_version(
+        channel_b, serial, patch_result.version_serial, 'the patch to be readable')
+
+    assert isinstance(patch_result, UpdateDeleteResult)
+    assert isinstance(patch_result.version_serial, str)
+    assert len(patch_result.version_serial) > 0
+
+    # Client B received the patch, with its operations decoded per MPD4
+    assert patch_msg.action == MessageAction.MESSAGE_PATCH
+    assert patch_msg.serial == serial
+    assert patch_msg.version.serial == patch_result.version_serial
+    assert isinstance(patch_msg.patches, MessagePatches)
+
+    ops = patch_msg.patches.data
+    assert len(ops) == 5
+    assert ops[0].op == 'append' and ops[0].path == '/content/0/text'
+    assert ops[0].data == 'lo'
+    assert not ops[0].encoding
+    assert ops[1].op == 'set' and ops[1].path == '/status'
+    assert ops[1].data == 'done'
+    assert not ops[1].encoding
+    # MPD4a: JSON values stay as JSON text, with the encoding json
+    assert ops[2].op == 'set' and ops[2].path == '/count'
+    assert isinstance(ops[2].data, str)
+    assert json.loads(ops[2].data) == 2
+    assert ops[2].encoding == 'json'
+    assert ops[3].op == 'set' and ops[3].path == '/content/-'
+    assert isinstance(ops[3].data, str)
+    assert json.loads(ops[3].data) == {'text': 'world'}
+    assert ops[3].encoding == 'json'
+    assert ops[4].op == 'remove' and ops[4].path == '/tmp'
+    assert ops[4].data is None
+
+    headers = patch_msg.patches.extras.headers
+    assert len(headers) == 2
+    assert (headers[0].op, headers[0].key, headers[0].value) == ('set', 'status', 'complete')
+    assert (headers[1].op, headers[1].key) == ('remove', 'draft')
+
+    # Applying the patch gives the message that Ably stores
+    assert patched.serial == serial
+    assert patched.action == MessageAction.MESSAGE_UPDATE
+    assert stored.action == MessageAction.MESSAGE_UPDATE
+    assert patched.version.serial == stored.version.serial
+    assert patched.data == {
+        'content': [{'text': 'Hello'}, {'text': 'world'}],
+        'status': 'done',
+        'count': 2,
+    }
+    assert stored.data == patched.data
+    assert patched.extras['headers'] == {'author': 'a', 'status': 'complete'}
+    assert stored.extras['headers'] == patched.extras['headers']
+
+
+# UTS: realtime/integration/RTL32/patch-json-text-apply-5
+async def test_rtl32_patch_json_text_apply(realtime_sandbox, use_binary_protocol):
+    channel_name = mutable_channel_name('rt-patch-text')
+    client_a, client_b = await connected_pair(realtime_sandbox.key_str, use_binary_protocol)
+
+    channel_a = client_a.channels.get(channel_name)
+    channel_b = client_b.channels.get(channel_name)
+
+    await channel_b.attach()
+
+    received_messages = []
+    await channel_b.subscribe(lambda msg: received_messages.append(msg))
+
+    await channel_a.attach()
+
+    # A string, not an object: it is sent, stored and delivered as text
+    text = ORIGINAL_TEXT
+    await channel_a.publish('text', text)
+
+    await await_messages(received_messages, 1, 'client B to receive the original')
+
+    original = received_messages[0]
+    serial = original.serial
+
+    patch_result = await channel_a.patch_message(
+        Message(serial=serial, patches=MessagePatches(data=[
+            MessagePatchDataOperation('append', path='/content/0/text', data='lo "world"'),
+            MessagePatchDataOperation('set', path='/content/-', data='end'),
+            MessagePatchDataOperation('remove', path='/tmp'),
+            MessagePatchDataOperation('set', path='/obj', data={'spaced': 1}),
+        ])))
+
+    await await_messages(received_messages, 2, 'client B to receive the patch')
+
+    patched = original.apply_patch(received_messages[1])
+
+    stored = await poll_version(
+        channel_b, serial, patch_result.version_serial, 'the patch to be readable')
+
+    assert original.data == text
+
+    assert isinstance(patched.data, str)
+    assert patched.data == PATCHED_TEXT
+    assert not patched.encoding
+
+    assert isinstance(stored.data, str)
+    assert stored.data == patched.data
 
 
 # UTS: realtime/integration/RTL28/get-message-and-versions-0

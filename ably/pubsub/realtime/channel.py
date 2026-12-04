@@ -18,6 +18,7 @@ from ably.pubsub.types.channeloptions import ChannelOptions
 from ably.pubsub.types.channelstate import ChannelState, ChannelStateChange
 from ably.pubsub.types.flags import Flag, has_flag
 from ably.pubsub.types.message import Message, MessageAction, MessageVersion, validate_message_size
+from ably.pubsub.types.messagepatch import check_channel_not_encrypted, check_patches_to_send
 from ably.pubsub.types.mixins import DecodingContext
 from ably.pubsub.types.operations import MessageOperation, PublishResult, UpdateDeleteResult
 from ably.pubsub.types.presence import PresenceMessage
@@ -566,6 +567,9 @@ class RealtimeChannel(EventEmitter, Channel):
             version=version,
             extras=message.extras,
             annotations=message.annotations,
+            # Only a patch carries patches: a received message.patch passed to update, delete or append
+            # must not send its changes along.
+            patches=message.patches if action == MessageAction.MESSAGE_PATCH else None,
         )
 
         # Encrypt if needed
@@ -680,6 +684,39 @@ class RealtimeChannel(EventEmitter, Channel):
             If message serial is missing or connection/channel state prevents the append
         """
         return await self._send_update(message, MessageAction.MESSAGE_APPEND, operation, params)
+
+    async def patch_message(
+            self,
+            message: Message,
+            operation: MessageOperation | None = None,
+            params: dict | None = None,
+    ) -> UpdateDeleteResult:
+        """Patches an existing message on the channel: changes parts of its data at JSON
+        Pointer paths, and its headers, without sending the whole message.
+
+        Parameters
+        ----------
+        message : Message
+            Message object with a serial field, and the changes in its patches field, a MessagePatches.
+            Its other fields are sent as they are.
+        operation : MessageOperation, optional
+            Optional MessageOperation containing description and metadata for the patch.
+
+        Returns
+        -------
+        UpdateDeleteResult
+            Result containing the version serial of the patched message.
+
+        Raises
+        ------
+        AblyException
+            If message serial is missing, its patches field is not a MessagePatches, the channel has
+            encryption enabled, as patches cannot be encrypted (code 40000, RTL32g), or
+            connection/channel state prevents the patch
+        """
+        check_channel_not_encrypted(self.cipher)
+        check_patches_to_send(message)
+        return await self._send_update(message, MessageAction.MESSAGE_PATCH, operation, params)
 
     async def get_message(self, serial_or_message):
         """Retrieves a single message by its serial using the REST API.

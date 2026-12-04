@@ -1,12 +1,23 @@
 """Derived from uts/rest/integration/mutable_messages.md in ably/specification.
 
-Spec points: RSL1n, RSL11, RSL14, RSL15, RSAN1, RSAN2, RSAN3
+Spec points: RSL1n, RSL11, RSL14, RSL15, RSL15g, RSL15h, MPD3, RSAN1, RSAN2, RSAN3
 """
+
+import base64
+
+import pytest
 
 from ably.pubsub.request.paginatedresult import PaginatedResult
 from ably.pubsub.types.annotation import Annotation, AnnotationAction
 from ably.pubsub.types.message import Message, MessageAction
+from ably.pubsub.types.messagepatch import (
+    MessagePatchDataOperation,
+    MessagePatches,
+    MessagePatchExtras,
+    MessagePatchHeaderOperation,
+)
 from ably.pubsub.types.operations import MessageOperation, PublishResult, UpdateDeleteResult
+from ably.pubsub.util.crypto import CipherParams
 from ably.pubsub.util.exceptions import AblyException
 from test.uts.helpers.client import sandbox_rest_client, wall_clock_poll_until
 from test.uts.helpers.sandbox import random_id
@@ -24,6 +35,11 @@ REACTION_TYPE = 'com.ably.reactions'
 # eventually consistent, so a serial-scoped read answers 404 until the write it
 # is looking for has landed.
 STORE_TIMEOUT = 20.0
+
+# The JSON text the patch-json-text specifications publish, and the text their patch gives,
+# keeping every character the operations do not change.
+ORIGINAL_TEXT = '{ "content" : [ {"text":"Hel"} ], "tmp": 1, "n": 1.0 }'
+PATCHED_TEXT = '{ "content" : [ {"text":"Hello \\"world\\""},"end" ], "n": 1.0,"obj":{"spaced":1} }'
 
 
 def mutable_channel(client, name):
@@ -65,6 +81,22 @@ async def poll_get_message(channel, serial, action=None, description=None):
         visible,
         timeout=STORE_TIMEOUT,
         description=description or f'message {serial} to be readable')
+
+
+async def poll_version(channel, serial, version_serial, description):
+    """The specification's `poll_until_success` around `getMessage`, until the message is at
+    `version_serial`: a patched message keeps the action MESSAGE_UPDATE across patches, so the
+    version is what tells the patch has landed."""
+    async def at_version():
+        try:
+            message = await channel.get_message(serial)
+        except AblyException as error:
+            if not_found(error):
+                return None
+            raise
+        return message if message.version.serial == version_serial else None
+
+    return await wall_clock_poll_until(at_version, timeout=STORE_TIMEOUT, description=description)
 
 
 async def poll_message_versions(channel, serial, count):
@@ -236,6 +268,153 @@ async def test_rsl15_append_message(sandbox, use_binary_protocol):
     assert isinstance(append_result, UpdateDeleteResult)
     assert isinstance(append_result.version_serial, str)
     assert len(append_result.version_serial) > 0
+
+
+# UTS: rest/integration/RSL15/patch-message-3
+async def test_rsl15_patch_message(sandbox, use_binary_protocol):
+    client = sandbox_rest_client(sandbox.key(0).key_str, use_binary_protocol=use_binary_protocol)
+    channel = mutable_channel(client, 'test-RSL15-patch')
+
+    publish_result = await channel.publish(Message(
+        name='patchable',
+        data={'content': [{'text': 'Hel'}], 'status': 'draft', 'tmp': True},
+        extras={'headers': {'draft': 'true', 'author': 'a'}},
+    ))
+    serial = publish_result.serials[0]
+
+    patch_result = await channel.patch_message(
+        Message(serial=serial, patches=MessagePatches(
+            data=[
+                MessagePatchDataOperation('append', path='/content/0/text', data='lo'),
+                MessagePatchDataOperation('set', path='/status', data='done'),
+                MessagePatchDataOperation('set', path='/count', data=2),
+                MessagePatchDataOperation('set', path='/content/-', data={'text': 'world'}),
+                MessagePatchDataOperation('remove', path='/tmp'),
+            ],
+            extras=MessagePatchExtras(headers=[
+                MessagePatchHeaderOperation('set', 'status', 'complete'),
+                MessagePatchHeaderOperation('remove', 'draft'),
+            ]),
+        )),
+        MessageOperation(description='patched content'),
+    )
+
+    patched_msg = await poll_version(
+        channel, serial, patch_result.version_serial, 'the patch to be visible')
+
+    assert isinstance(patch_result, UpdateDeleteResult)
+    assert isinstance(patch_result.version_serial, str)
+    assert len(patch_result.version_serial) > 0
+
+    assert patched_msg.serial == serial
+    assert patched_msg.name == 'patchable'
+    assert patched_msg.action == MessageAction.MESSAGE_UPDATE
+    assert patched_msg.version.description == 'patched content'
+
+    assert patched_msg.data == {
+        'content': [{'text': 'Hello'}, {'text': 'world'}],
+        'status': 'done',
+        'count': 2,
+    }
+    assert patched_msg.extras['headers'] == {'author': 'a', 'status': 'complete'}
+
+
+# UTS: rest/integration/RSL15g/patch-values-round-trip-0
+async def test_rsl15g_patch_values_round_trip(sandbox, use_binary_protocol):
+    client = sandbox_rest_client(sandbox.key(0).key_str, use_binary_protocol=use_binary_protocol)
+    channel = mutable_channel(client, 'test-RSL15g-values')
+
+    publish_result = await channel.publish('values', {'initial': True})
+    serial = publish_result.serials[0]
+
+    patch_result = await channel.patch_message(
+        Message(serial=serial, patches=MessagePatches(data=[
+            MessagePatchDataOperation('set', path='/string', data='text'),
+            MessagePatchDataOperation('set', path='/number', data=42),
+            MessagePatchDataOperation('set', path='/boolean', data=False),
+            MessagePatchDataOperation('set', path='/null', data=None),
+            MessagePatchDataOperation('set', path='/object', data={'b': 1}),
+            MessagePatchDataOperation('set', path='/array', data=[1, 'two']),
+        ])),
+    )
+
+    patched_msg = await poll_version(
+        channel, serial, patch_result.version_serial, 'the patch to be visible')
+
+    assert patched_msg.data == {
+        'initial': True,
+        'string': 'text',
+        'number': 42,
+        'boolean': False,
+        'null': None,
+        'object': {'b': 1},
+        'array': [1, 'two'],
+    }
+
+
+# UTS: rest/integration/RSL15/patch-json-text-4
+async def test_rsl15_patch_json_text(sandbox, use_binary_protocol):
+    client = sandbox_rest_client(sandbox.key(0).key_str, use_binary_protocol=use_binary_protocol)
+    channel = mutable_channel(client, 'test-RSL15-patch-text')
+
+    # A string, not an object: it is sent and stored as text, with no encoding
+    text = ORIGINAL_TEXT
+    publish_result = await channel.publish('text', text)
+    serial = publish_result.serials[0]
+
+    patch_result = await channel.patch_message(
+        Message(serial=serial, patches=MessagePatches(data=[
+            MessagePatchDataOperation('append', path='/content/0/text', data='lo "world"'),
+            MessagePatchDataOperation('set', path='/content/-', data='end'),
+            MessagePatchDataOperation('remove', path='/tmp'),
+            MessagePatchDataOperation('set', path='/obj', data={'spaced': 1}),
+        ])),
+    )
+
+    patched_msg = await poll_version(
+        channel, serial, patch_result.version_serial, 'the patch to be visible')
+
+    assert isinstance(patched_msg.data, str)
+    assert patched_msg.data == PATCHED_TEXT
+    assert not patched_msg.encoding
+
+
+# UTS: rest/integration/RSL15h/patch-encrypted-channel-rejected-0
+async def test_rsl15h_patch_encrypted_channel_rejected(sandbox, use_binary_protocol):
+    client = sandbox_rest_client(sandbox.key(0).key_str, use_binary_protocol=use_binary_protocol)
+    channel = client.channels.get(
+        f'{MUTABLE_NAMESPACE}test-RSL15h-encrypted-{random_id()}',
+        cipher=CipherParams(secret_key=base64.b64decode('WUP6u0K7MXI5Zeo0VppPwg=='), algorithm='AES', mode='CBC'))
+
+    publish_result = await channel.publish('secret', {'text': 'Hel'})
+    serial = publish_result.serials[0]
+
+    with pytest.raises(AblyException) as excinfo:
+        await channel.patch_message(Message(
+            serial=serial,
+            patches=MessagePatches(data=[MessagePatchDataOperation('append', path='/text', data='lo')]),
+        ))
+
+    update_result = await channel.update_message(
+        Message(serial=serial, data={'text': 'Hello'}),
+        MessageOperation(description='updated'),
+    )
+
+    updated_msg = await poll_version(
+        channel, serial, update_result.version_serial, f'the update of message {serial}')
+    versions = await poll_message_versions(channel, serial, 2)
+
+    assert excinfo.value.code == 40000
+    assert excinfo.value.status_code == 400
+
+    assert updated_msg.action == MessageAction.MESSAGE_UPDATE
+    assert updated_msg.data == {'text': 'Hello'}
+    assert updated_msg.version.description == 'updated'
+
+    # The original and the update, and no version from the patch
+    assert len(versions.items) == 2
+    for item in versions.items:
+        assert item.version.serial in (serial, update_result.version_serial)
 
 
 # UTS: rest/integration/RSAN1/annotation-lifecycle-0
