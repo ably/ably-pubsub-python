@@ -16,11 +16,7 @@ The halves that do not depend on the missing API are real, and were confirmed by
 against the sandbox: a device registered under the id and APNs token shape the
 specification builds, an admin-created channel subscription in the `pushenabled`
 namespace, and `channel_subscriptions.list(...)` finding it and then not finding it
-once removed. Those filter keys must be camelCase — `list(**params)` hands the dict to
-`format_params` positionally, which converts only its own `**kw`
-(`ably/rest/push.py:147`, `ably/http/paginatedresult.py:18`), so `device_id=` reaches
-the server as an unknown `device_id` query parameter that it ignores, leaving the
-channel filter to match on its own.
+once removed.
 
 That confirmation also turned up a fault in the specification, recorded against the
 RSH7a setup below: the `deviceIdentityToken` it hard-codes is rejected, and the real

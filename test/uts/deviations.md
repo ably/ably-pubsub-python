@@ -2327,34 +2327,21 @@ ably-python does it with `loop.call_soon` (`connectionmanager.py:668`), so DISCO
 left within the same turn of the event loop. The awaited state is unreachable because the
 SDK is compliant, not because it is not. Recorded under Adapted Tests as a translation note.
 
-### Push admin filter keys have to be camelCase, and the snake_case form filters nothing
+### Push admin filter keys accept both spellings
 
 **Spec points:** RSH1b2, RSH1b5, RSH1c1, RSH1c4, RSH1c5, RSH7a, RSH7b.
 
-`PushDeviceRegistrations.list` / `remove_where` and `PushChannelSubscriptions.list` /
-`list_channels` build their query string with `format_params(params)` — the collected
-`**params` dict passed *positionally*, so it bypasses the `snake_to_camel` conversion
-`format_params` applies only to its own `**kw` (`ably/rest/push.py:94,127,147,158`,
-`ably/http/paginatedresult.py:18-25`). `list(client_id=x)` therefore sends `?client_id=x`,
-which the server does not recognise.
+The `list`, `list_channels` and `remove_where` methods of `PushDeviceRegistrations` and
+`PushChannelSubscriptions` send a snake_case filter such as `client_id` as `clientId`.
+`PushDeviceRegistrations.remove_where` converts only the names and passes every value on, so
+that a filter is never silently removed from that `DELETE`. A `None` value is sent as the
+literal string `None`, which would match a client or device with that identifier.
 
-Measured against the sandbox with three devices registered, two of them sharing a
-clientId: `list(clientId=cid)` returned 2, `list(client_id=cid)` returned 3, and `list()`
-returned 3. So the snake_case form does not match *nothing*, it matches *everything* — the
-unknown query parameter is dropped and the response is the unfiltered page. That is the
-more dangerous of the two failure modes, because a test asserting `items.length >= 1`, or
-asserting that a subscription it just created is present, passes with the filter doing
-nothing at all. `PushChannelSubscriptions.remove_where` is the one exception — it spreads
-its params (`format_params(**params)`), so both spellings work there — which makes the
-surface inconsistent with itself.
-
-Not a compliance failure, since the specifications name the filters in camelCase and the
-derived tests write them that way. Every filtered list in `push_admin_test.py` and
-`push_channels_test.py` carries a control assertion proving the filter narrowed: a decoy
-registration the `deviceId` filter must exclude, a count before the `limit` is applied, a
-second channel the `channel` filter must exclude, and a surviving `clientId` that
-`removeWhere` must leave alone. An inconsistency worth tidying — the four positional calls
-could spread their params like the fifth does — rather than a defect.
+The server drops a query parameter it does not recognise and answers with the unfiltered
+page, so every filtered list in `push_admin_test.py` and `push_channels_test.py` carries a
+control assertion proving the filter narrowed: a decoy registration the `deviceId` filter
+must exclude, a count before the `limit` is applied, a second channel the `channel` filter
+must exclude, and a surviving `clientId` that `removeWhere` must leave alone.
 
 ### Device deletion is asynchronous on the server
 
