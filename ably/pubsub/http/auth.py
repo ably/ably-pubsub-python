@@ -502,6 +502,6 @@ class Auth:
             token_request = response.text
         else:
             msg = 'auth_url responded with unacceptable content-type ' + content_type + \
-                  ', should be either text/plain, application/jwt or application/json',
+                  ', should be either text/plain, application/jwt or application/json'
             raise AblyAuthException(msg, 401, 40170)
         return token_request
