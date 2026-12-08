@@ -2333,8 +2333,9 @@ SDK is compliant, not because it is not. Recorded under Adapted Tests as a trans
 
 The `list`, `list_channels` and `remove_where` methods of `PushDeviceRegistrations` and
 `PushChannelSubscriptions` send a snake_case filter such as `client_id` as `clientId`.
-`PushDeviceRegistrations.remove_where` converts only the names and passes every value on,
-including `None`, so that a filter is never silently removed from that `DELETE`.
+`PushDeviceRegistrations.remove_where` converts only the names and passes every value on, so
+that a filter is never silently removed from that `DELETE`. A `None` value is sent as the
+literal string `None`, which would match a client or device with that identifier.
 
 The server drops a query parameter it does not recognise and answers with the unfiltered
 page, so every filtered list in `push_admin_test.py` and `push_channels_test.py` carries a

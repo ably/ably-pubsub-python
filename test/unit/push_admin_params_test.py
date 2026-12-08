@@ -31,6 +31,20 @@ async def test_push_admin_snake_case_filters_are_sent_as_camel_case(resource, me
     assert dict(captured_requests[0].url.query_params) == {'clientId': 'client-abc', 'deviceId': 'device-001'}
 
 
+@pytest.mark.parametrize('resource, method', [
+    ('device_registrations', 'list'),
+    ('channel_subscriptions', 'list'),
+    ('channel_subscriptions', 'list_channels'),
+])
+async def test_push_admin_list_passes_large_limit_and_omits_none(resource, method):
+    captured_requests = []
+    client = capturing_client(captured_requests, 200, [])
+
+    await getattr(getattr(client.push.admin, resource), method)(limit=5000, client_id=None)
+
+    assert dict(captured_requests[0].url.query_params) == {'limit': '5000'}
+
+
 async def test_device_registrations_remove_where_keeps_none_filter():
     captured_requests = []
     client = capturing_client(captured_requests, 204)
