@@ -31,7 +31,7 @@ class TemporalAblyHttpClient:
 
     :param activity_options: Options for the activities, as ``workflow.execute_activity()`` takes them,
         such as ``{"retry_policy": RetryPolicy(maximum_attempts=3)}``. They are applied on top of a
-        ``start_to_close_timeout`` of 30 seconds. They cannot set the ``summary``.
+        ``start_to_close_timeout`` of 30 seconds. A ``summary`` in them is replaced by the operation's own.
     :param local_activity_options: When set, operations run as local activities with these options, as
         ``workflow.execute_local_activity()`` takes them. Cannot be set together with ``activity_options``.
     :param idempotent_publishing: Whether the workflow derives idempotency keys for calls that have none,
@@ -47,11 +47,7 @@ class TemporalAblyHttpClient:
                 'TemporalAblyHttpClient cannot take both activity_options and local_activity_options. Set '
                 'local_activity_options to run Ably operations as local activities, or activity_options to '
                 'run them as regular activities.')
-        for name, options in (('activity_options', activity_options),
-                              ('local_activity_options', local_activity_options)):
-            if options is not None and 'summary' in options:
-                raise ValueError(f'{name} cannot set the summary. Each activity gets a summary that names '
-                                 'its operation and channel.')
+        # A summary in the options is overridden by the operation's own (TMPC3c).
         self.__invoker = ActivityInvoker(activity_options, local_activity_options, idempotent_publishing)
         self.channels = TemporalAblyHttpChannels(self.__invoker)
         self.push = TemporalAblyHttpPush(self.__invoker)
