@@ -69,7 +69,7 @@ class TemporalAblyHttpPushLiveActivity:
     async def start(self, params: Any) -> None:
         """Sends a push-to-start notification. A retry sends it again."""
         require_object('push.admin.live_activity.start', 'params', params, _LIVE_ACTIVITY_REMEDIATION)
-        require_object('push.admin.live_activity.start', 'params["recipient"]', params.get('recipient'),
+        require_object('push.admin.live_activity.start', 'params.recipient', params.get('recipient'),
                        'Set params["recipient"] to {"channels": [...]} or {"deviceId": "..."}.')
         await self.__invoker.invoke(ActivityNames.PUSH_LIVE_ACTIVITY_START, 'push.admin.liveActivity.start',
                                     {'argument': params})
