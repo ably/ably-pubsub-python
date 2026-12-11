@@ -1089,6 +1089,7 @@ option is gone, after RTN16d has done its first phase against the sandbox throug
 | RTL2i, TH6 | `hasBacklog` on `ChannelStateChange`. `Flag.HAS_BACKLOG` is defined (`types/flags.py:7`) but `_on_message` reads only RESUMED and HAS_PRESENCE (`channel.py:715-721`). See the UTS Spec Error above: the features spec makes this optional | 1 |
 | RTP6b | Subscribing to an *array* of presence actions. The list reaches `EventEmitter.on` and pyee uses the event as a dict key, so `presence.subscribe([ENTER, LEAVE], listener)` raises `TypeError: unhashable type: 'list'`. A fix has to fan the list out into one registration per action, and `unsubscribe` with it. `realtime/integration/presence_lifecycle_test.py::test_rtp4_bulk_enter_observed` adapts instead of gating: it registers the one listener once for `'enter'` and once for `'present'`, which is what the array form means, and the counted set is identical | 1 |
 | TP5 | `size` on `PresenceMessage`. Published messages are measured per TM6 and checked against `max_message_size` (RSL1i, TO3l8), but presence messages are measured by nothing, and neither type exposes its size | 1 |
+| RTL32 (`patchMessage`), RCP8b2 | `RealtimeChannel#patchMessage` and `MessageAction.MESSAGE_PATCH`. `channel.py` has `update_message`, `delete_message` and `append_message` only, and `MessageAction` stops at `MESSAGE_APPEND` (5). The channel pool's handle forwards each `RealtimeChannel` mutation, so it has no `patch_message` either; `test_rcp8b_every_operation_patch_message` is the gated half of `RCP8b/every-operation-0`, and passes once both land | 1 |
 
 ### Connection
 
@@ -1277,6 +1278,22 @@ that the first merely permitted.
 **Status:** open bug. Clearing `__error_reason` on entry to CONNECTED closes it, and turns
 the adapted RTN25 unit test round to the specification's option A, so that test's
 adaptation goes with the fix.
+
+
+#### The realtime transport logs the key and the connection key at DEBUG — 1 test
+
+**Spec points:** RCP12c (the channel pool's, which foresees this); the client's own
+logging has no spec point that forbids it, though RSA and RTN9 treat both as secrets.
+
+At DEBUG, `WebSocketTransport` logs the connection URL in `connect()`
+(`websockettransport.py:96`) and `_handle_websocket_connection` (`:128`), whose query
+string carries `key=<name>:<secret>` under basic auth (and `accessToken` under token auth,
+and `resume=<connectionKey>` on a resume), and `on_protocol_message` (`:147`) logs every
+inbound protocol message whole, CONNECTED's `connectionDetails.connectionKey` included.
+The channel pool's own lines carry none of them, so
+`test_rcp12c_no_credentials_in_logs` asserts on those, as the specification allows, and
+`test_rcp12c_no_credentials_in_any_log_line` is the specification's all-lines form, gated.
+ably-js has the same leak at its most verbose level.
 
 ### Channels
 
@@ -2164,6 +2181,27 @@ largest, the typed views, has its own section at the end of this file.
 | Listeners | `subscribe` on a path or an instance takes any callable, a bound built-in such as `events.append` included — unlike the channel and connection `EventEmitter` |
 | ACK serials | `ack-after-echo-no-double-apply` ACKs `msgSerial` 0, relying, as the specification does, on the first OBJECT of a fresh connection taking it (RTN7b) |
 | Integration | An un-awaited `channel.attach()` or write is a task, awaited later inside `pytest.raises` where the specification expects it to fail. `poll_until_success` treats only an `AblyException` as "not yet", so that any other error fails at once. `channel.object.get()`, which the lifecycle and sync specifications leave unbounded, is bounded at the fifteen seconds `objects_gc_test.md` gives it |
+
+### Channel pool adaptations
+
+**Spec points:** RCP4a, RCP5c1, RCP12a, RCP12c, and the harness in
+`uts/channel_pool/helpers/pool_harness.md`.
+
+| Where | The specification | ably-python |
+|---|---|---|
+| Harness `refuse` | `respond_with_refused()` | `respond_with_dns_error()`: a refused connection is not a caught failure here (see *A refused connection and a connect timeout reach no failure path*), and would leave the client `CONNECTING` for `realtime_request_timeout_seconds` |
+| Harness timers | `enable_fake_timers()` | A `FakeClock` passed to the pool's internal constructor; the pool schedules its reconnects on it and reads no other timer. The pool clients keep the real clock |
+| `RCP12c/no-credentials-in-logs-0` | `logLevel` and `logHandler` client options, and every captured line | `caplog` at DEBUG on `ably.pubsub`, since the library logs through `logging` (the `log_level` / `log_handler` row under Unimplemented features); the assertions are on the pool's lines, with the all-lines form gated |
+| `RCP5c1/clients-as-standalone-0` | Compares the `agent` query parameter | Compares the `Ably-Agent` handshake header, which is where ably-python declares it (RSC7d allows either) |
+| `RCP4a/methods-bound-0` | Not applicable where a method reference keeps its receiver | Derived anyway, and passes trivially: a Python bound method keeps its receiver |
+| `RCP8b/every-operation-0` | Includes `patchMessage` | Drives the other eight operations; the patch is the gated half (*Unimplemented features*) |
+
+`open()` and `close()` are plain methods that start the work and return a task, rather than
+coroutines, so that the pool is `OPENING` with its clients created (RCP5c2), or `CLOSING`
+(RCP6b), before the caller's next statement runs. A coroutine would do nothing until it
+was awaited or scheduled, and `pool.close()` followed by `await channel.publish(...)` would
+publish on an open pool. The tests take `opening = harness.pool.open()` literally for that
+reason, and start un-awaited handle operations with `as_task`.
 
 ## Mock Infrastructure Limitations
 
@@ -3337,6 +3375,28 @@ websocket with this tier's helpers, and their own `conftest.py` closes clients a
 `test/uts/conftest.py` does. Single-point mutants of the implementation checked that they
 bite: they kill 15 of 16 in the batch code — the survivor removes a check another layer
 repeats — and all 7 in the view code.
+
+### The channel pool tier tells its clients apart by connection
+
+`uts/channel_pool/` is derived under `test/uts/channel_pool/`, with its harness in
+`helpers/pool_harness.py` and an integration package that provisions its own sandbox app
+under the realtime tier's fixture name. Its 46 Test IDs are 48 derived tests — two
+second halves, for the gated `patchMessage` and the gated all-lines logging check — and 55
+pytest cases, as the invalid-options test is parametrized over six values and two
+integration tests run once per protocol. They are not included in the counts at the head
+of this file.
+
+Fault injection over the pool, one behaviour at a time, first found two tests the draft UTS
+wrote that could not fail (RCP6c and RCP10b) and one that asserted a fixed error code where
+RTL6c4 requires only an error (RCP9g). All three were corrected in
+[ably/specification#605](https://github.com/ably/specification/pull/605) before this
+derivation was settled, and the tests here follow the corrected UTS. `pending_reconnects`
+reads the `FakeClock` passed to the pool, which is the only thing that schedules on it.
+
+Every pool client connects through one `MockWebSocket`, so `on_message_from_client` may take
+a second argument, the `MockConnection` the message arrived on, which the harness answers
+on. A one-argument handler is called as before. This is the capability
+`pool_harness.md` notes `mock_websocket.md` does not yet name.
 
 ### Deviation records are consolidated, not accumulated
 

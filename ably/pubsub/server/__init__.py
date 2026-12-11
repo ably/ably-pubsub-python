@@ -6,7 +6,8 @@ package names that side, so the client an application reaches for is the one
 whose package matches where it runs.
 
 Build a client with :func:`create_http_client` or
-:func:`create_realtime_client`; the classes behind them are internal and
+:func:`create_realtime_client`, or a pool of publish-only realtime channels with
+:func:`create_realtime_channel_pool`; the classes behind them are internal and
 reject direct construction. Annotate against the prototypes they return,
 :class:`~ably.pubsub.prototypes.PubSubHttpClient` and
 :class:`~ably.pubsub.prototypes.PubSubRealtimeClient`.
@@ -25,6 +26,10 @@ from here, from :mod:`ably.pubsub.server.sync` for the synchronous client, or
 from :mod:`ably.pubsub.server.liveobjects` for LiveObjects.
 """
 
+from collections.abc import Mapping
+from types import SimpleNamespace
+from typing import Any
+
 from ably.pubsub.http.annotations import HttpAnnotations
 from ably.pubsub.http.auth import Auth
 from ably.pubsub.http.channel import Channel
@@ -35,6 +40,13 @@ from ably.pubsub.prototypes import PubSubHttpClient, PubSubRealtimeClient
 from ably.pubsub.realtime.annotations import RealtimeAnnotations
 from ably.pubsub.realtime.channel import Channels as RealtimeChannels
 from ably.pubsub.realtime.channel import RealtimeChannel
+from ably.pubsub.realtime.channelpool import (
+    DEFAULT_FAILED_RETRY_TIMEOUT_SECONDS,
+    DEFAULT_SIZE,
+    RealtimeChannelPool,
+    RealtimePublisherAnnotations,
+    RealtimePublisherChannel,
+)
 from ably.pubsub.realtime.connection import Connection
 from ably.pubsub.realtime.presence import RealtimePresence
 from ably.pubsub.realtime.realtime import DefaultPubSubRealtimeClient as _DefaultPubSubRealtimeClient
@@ -63,6 +75,7 @@ from ably.pubsub.types.presence import Presence, PresenceAction, PresenceMessage
 from ably.pubsub.types.stats import Stats
 from ably.pubsub.types.tokendetails import TokenDetails
 from ably.pubsub.types.tokenrequest import TokenRequest
+from ably.pubsub.util.clock import select_clock
 from ably.pubsub.util.construction import factory_construction
 from ably.pubsub.util.crypto import CipherParams, generate_random_key, get_default_params
 from ably.pubsub.util.exceptions import (
@@ -288,6 +301,73 @@ def create_realtime_client(**kwargs) -> PubSubRealtimeClient:
         return _DefaultPubSubRealtimeClient(**options_with_side_agent(kwargs, SERVER_AGENT_IDENTIFIER))
 
 
+def create_realtime_channel_pool(
+        client_options: 'Mapping[str, Any]',
+        *,
+        size: int = DEFAULT_SIZE,
+        failed_retry_timeout_seconds: float = DEFAULT_FAILED_RETRY_TIMEOUT_SECONDS,
+) -> RealtimeChannelPool:
+    """Create a pool of publish-only realtime channels, served by a fixed set of realtime clients.
+
+    For a server process that publishes from many concurrent operations, such as the workers of a
+    durable execution framework streaming a model's output. The pool spreads channel names across
+    its clients, so a busy process does not exceed the inbound message rate of one connection, and
+    keeps the clients for the life of the process, so an operation never waits for a new connection.
+
+    The pool creates no client until :meth:`RealtimeChannelPool.open` is called::
+
+        pool = create_realtime_channel_pool({'key': api_key})
+        await pool.open()
+        with pool.get('my-channel') as channel:
+            await channel.publish('event', 'data')
+        await pool.close()
+
+    It logs to the `ably.pubsub` logger, as :func:`create_realtime_client` describes.
+
+    Parameters
+    ----------
+    client_options: Mapping[str, Any]
+        The options every pool client is created from, as the keyword arguments
+        :func:`create_realtime_client` takes. The mapping is not modified. `auto_connect` is
+        ignored: the pool connects its clients when it opens.
+    size: int
+        The number of clients, and so of connections, the pool holds. The default is 4.
+    failed_retry_timeout_seconds: float
+        How long, in seconds, the pool waits before reconnecting a client whose connection has
+        failed, such as after a revoked key. The default is 30.
+
+    Returns
+    -------
+    RealtimeChannelPool
+        A pool that is not yet open.
+
+    Raises
+    ------
+    AblyException
+        With code 40003, if `size` is not a whole number of 1 or more, or
+        `failed_retry_timeout_seconds` is not a finite number of 0 or more. A client option the
+        client rejects is raised when the pool is opened.
+    TypeError
+        If `client_options` is not a mapping.
+    """
+    if not isinstance(client_options, Mapping):
+        raise TypeError(
+            'create_realtime_channel_pool() takes the client options as a mapping, such as '
+            f"{{'key': api_key}}, not {type(client_options).__name__}")
+    options = dict(client_options)  # RCP3e: a copy, so later changes to the caller's mapping do not reach the pool
+
+    def create_client(index: int) -> PubSubRealtimeClient:
+        # RCP5c1: created as a standalone client is. The pool calls connect() itself (RCP5c).
+        return create_realtime_client(**{**options, 'auto_connect': False})
+
+    return RealtimeChannelPool(
+        create_client,
+        size=size,
+        failed_retry_timeout_seconds=failed_retry_timeout_seconds,
+        clock=select_clock(SimpleNamespace(_test_options=options.get('_test_options'))),
+    )
+
+
 __all__ = [
     'AblyAuthException',
     'AblyException',
@@ -342,8 +422,11 @@ __all__ = [
     'PushDeviceRegistrations',
     'RealtimeAnnotations',
     'RealtimeChannel',
+    'RealtimeChannelPool',
     'RealtimeChannels',
     'RealtimePresence',
+    'RealtimePublisherAnnotations',
+    'RealtimePublisherChannel',
     'Stats',
     'TokenDetails',
     'TokenRequest',
@@ -351,6 +434,7 @@ __all__ = [
     'VCDiffDecoder',
     'api_version',
     'create_http_client',
+    'create_realtime_channel_pool',
     'create_realtime_client',
     'generate_random_key',
     'get_default_params',
