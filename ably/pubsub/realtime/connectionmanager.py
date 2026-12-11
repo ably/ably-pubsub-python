@@ -333,6 +333,10 @@ class ConnectionManager(EventEmitter):
         # Add back to front of queue (FIFO but priority over new messages)
         # Store the entire PendingMessage object to preserve Future
         for pending_msg in reversed(pending_messages):
+            # A message queued while the connection was not CONNECTED is tracked here from the moment it
+            # was queued, and is still in queued_messages, unsent. Queueing it again would send it twice.
+            if pending_msg in self.queued_messages:
+                continue
             # PendingMessage object retains its Future, msgSerial
             self.queued_messages.append(pending_msg)
 
