@@ -17,29 +17,9 @@ The workflow-side tests and the integration tests start one local Temporal dev s
 
 ## UTS Spec Errors
 
-### TMPR5's assertion names the wrong case
-
-`temporal/unit/TMPR5/invalid-options-0` says the second case's failure message contains `route 1`, but the
-second case is `routes: "chat"`, which has no route. The third case is the one with an invalid route 1, so
-the test asserts that case's message.
-
-### TMPW1d's setup cannot authenticate
-
-`temporal/unit/TMPW1d/abandon-on-cancel-0` points the client at a local server with `tls: false` and a
-key. Both SDKs refuse Basic auth over plain HTTP (40103), so the test uses token auth. The specification
-should say so.
-
-### TMPW7e assumes an empty device-save response parses
-
-`temporal/unit/TMPW7e/no-warning-0` answers every request with `{}`. ably-js accepts that for
-`deviceRegistrations.save`, but ably-python's `DeviceDetails.from_dict` needs an `id`, so the test
-answers the save with the device.
-
-### TMPRA1b's pool without `get` is JavaScript-specific
-
-`temporal/unit/TMPRA1b/invalid-relay-options-0` passes `{ pool: {} }` as a pool without a `get` method. A
-Python dict has `get`, so the test passes `object()`. The specification could say "an object without a
-`get` method".
+None. Four were found in deriving these tests, and corrected in the specification: TMPR5's assertion named
+the wrong case, TMPW1d's setup could not authenticate over plain HTTP, TMPW7e answered a device save with
+`{}`, and TMPRA1b used `{}` as a pool without a `get` method, which a Python dict has.
 
 ## Failing Tests
 
