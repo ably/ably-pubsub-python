@@ -18,6 +18,7 @@ loop, and frames the client sends reach the test.
 
 import asyncio
 import copy
+import inspect
 import json
 import socket
 import time
@@ -322,6 +323,12 @@ class MockWebSocket:
     registered by an `await_*` call, or the matching handler. A connection
     attempt that neither covers succeeds with no messages, leaving the client
     connecting against a silent server.
+
+    `on_message_from_client` is called with the decoded message, or with the
+    message and the `MockConnection` it arrived on where it takes two
+    arguments. The second form is for tests with several clients on one mock,
+    such as the channel pool's, which answer each message on its own
+    connection rather than on the ambiguous `active_connection`.
     """
 
     def __init__(self, on_connection_attempt=None, on_message_from_client=None,
@@ -452,7 +459,11 @@ class MockWebSocket:
         if waiter is not None:
             waiter.set_result(message)
         if self.on_message_from_client is not None:
-            self.__invoke(self.on_message_from_client, message)
+            handler = self.on_message_from_client
+            if _takes_two_arguments(handler):
+                self.__invoke(lambda m: handler(m, connection), message)
+            else:
+                self.__invoke(handler, message)
 
     def _on_client_close(self, connection, close_event):
         self._record(MockEventType.CLIENT_CLOSE, close_event)
@@ -501,6 +512,14 @@ class MockWebSocket:
             if not waiter.done():
                 return waiter
         return None
+
+
+def _takes_two_arguments(handler):
+    try:
+        inspect.signature(handler).bind(None, None)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 class _MockConnect:
