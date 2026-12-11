@@ -21,6 +21,7 @@ assets/      fixtures the specifications name, vendored from elsewhere
 rest/        specifications under uts/rest
 realtime/    specifications under uts/realtime
 objects/     specifications under uts/objects (LiveObjects), with helpers/ of its own
+channel_pool/ specifications under uts/channel_pool (the realtime channel pool), with helpers/ of its own
 ```
 
 Every directory holding tests needs an `__init__.py`, because `test` is a package.
@@ -304,6 +305,20 @@ each is given 120 seconds, as in the other integration tiers. Its `proxy/` packa
 the realtime proxy package's `proxy_control` and `proxy_session` fixtures and 300-second
 timeout, and its clients sign an Ably JWT locally, as the realtime proxy modules do.
 
+## The channel pool tier
+
+`channel_pool/` holds the specifications for the realtime channel pool
+(`channel-pool-features.md`, spec prefix RCP): `channel_pool/unit/`, four specifications
+against the mock websocket, and `channel_pool/integration/`, one against the sandbox through
+the public `create_realtime_channel_pool`. The unit tests build the pool through its internal
+constructor, `RealtimeChannelPool(create_client, size=..., failed_retry_timeout_seconds=...,
+clock=...)`, with the harness in
+[channel_pool/helpers/pool_harness.py](channel_pool/helpers/pool_harness.py): every pool client
+connects through one `MockWebSocket`, tagged by a `poolClient` transport parameter, and the
+harness answers each message on the connection it arrived on. Pass a `FakeClock` as `clock` to
+drive the pool's failed-client reconnects; the clients keep the real clock. The integration
+package provisions its own sandbox app, under the realtime tier's fixture name.
+
 ## Running
 
 ```
@@ -313,7 +328,7 @@ uv run --frozen --extra crypto --extra dev pytest test/uts -q
 The offline tiers alone, which need no network:
 
 ```
-uv run --frozen --extra crypto --extra dev pytest test/uts/rest/unit test/uts/realtime/unit test/uts/objects/unit test/uts/helpers test/uts/objects/helpers -q
+uv run --frozen --extra crypto --extra dev pytest test/uts/rest/unit test/uts/realtime/unit test/uts/objects/unit test/uts/channel_pool/unit test/uts/helpers test/uts/objects/helpers -q
 ```
 
 Any integration tier alone, each of which provisions a sandbox app and needs network
@@ -323,6 +338,7 @@ access:
 uv run --frozen --extra crypto --extra dev pytest test/uts/rest/integration -q
 uv run --frozen --extra crypto --extra dev pytest test/uts/realtime/integration -q
 uv run --frozen --extra crypto --extra dev pytest test/uts/objects/integration -q
+uv run --frozen --extra crypto --extra dev pytest test/uts/channel_pool/integration -q
 ```
 
 `--frozen` is required: without it dependency resolution reaches past the
