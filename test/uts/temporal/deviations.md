@@ -17,17 +17,8 @@ The workflow-side tests and the integration tests start one local Temporal dev s
 
 ## UTS Spec Errors
 
-### TMPW1d's setup cannot authenticate
-
-`temporal/unit/TMPW1d/abandon-on-cancel-0` points the client at a local server with `tls: false` and a
-key. Both SDKs refuse Basic auth over plain HTTP (40103), so the test uses token auth. The specification
-should say so.
-
-### TMPW7e assumes an empty device-save response parses
-
-`temporal/unit/TMPW7e/no-warning-0` answers every request with `{}`. ably-js accepts that for
-`deviceRegistrations.save`, but ably-python's `DeviceDetails.from_dict` needs an `id`, so the test
-answers the save with the device.
+None. Two were found in deriving these tests, and corrected in the specification: TMPW1d's setup could not
+authenticate over plain HTTP, and TMPW7e answered a device save with `{}`.
 
 ## Failing Tests
 
