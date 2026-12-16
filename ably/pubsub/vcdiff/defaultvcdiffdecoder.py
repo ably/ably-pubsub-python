@@ -44,10 +44,10 @@ class AblyVCDiffDecoder(VCDiffDecoder):
             import vcdiff_decoder as vcdiff
             self._vcdiff = vcdiff
         except ImportError as e:
-            log.error("vcdiff library not found. Install with: pip install ably[vcdiff]")
+            log.error("vcdiff library not found. Install with: pip install 'ably-pubsub-server[vcdiff]'")
             raise ImportError(
                 "VCDiff plugin requires vcdiff library. "
-                "Install with: pip install ably[vcdiff]"
+                "Install with: pip install 'ably-pubsub-server[vcdiff]'"
             ) from e
 
     def decode(self, delta: bytes, base: bytes) -> bytes:
