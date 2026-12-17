@@ -5,5 +5,5 @@ because ``ably.pubsub`` is a PEP 420 namespace package, shared with the other
 ``ably-pubsub-*`` distributions, and so cannot carry one.
 """
 
-api_version = '6'
+api_version = '7'
 lib_version = '4.0.1'
