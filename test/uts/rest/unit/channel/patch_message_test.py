@@ -1,12 +1,17 @@
 """Derived from uts/rest/unit/channel/patch_message.md in ably/specification.
 
-Spec points: RSL15, RSL15a, RSL15b, RSL15b1, RSL15e, RSL15g, RSL15h, MPD3, MPD3a, MPD3b, MPD3c, MPD3d, MPD3e
+Spec points: RSL15, RSL15a, RSL15b, RSL15b1, RSL15e, RSL15g, RSL15h, MPD3, MPD3a, MPD3b, MPD3c, MPD3d, MPD3e, MPD3f
 
 The specification's `extras: { "headers": [...] }` is `MessagePatchExtras(headers=[...])`.
 
 The `MessagePatchDataOperation` constructor checks MPD3b itself, so in `MPD3b/patch-values-rejected-0` an
 operation that cannot be sent fails as it is built, inside the `patch_message` call that the
-specification expects to fail, and still sends no request.
+specification expects to fail, and still sends no request. The same holds for MPD3f in
+`MPD3f/patch-operations-rejected-0`.
+
+ably-python tells absent `data` from `None`, so MPD3f1's `set` without `data` is refused while
+`set` with `data=None` sends JSON null (MPD3c). Rows 3 and 7 of MPD3f apply: `data` can hold a number
+and `op` an unknown string.
 """
 
 import base64
@@ -195,6 +200,42 @@ async def test_mpd3b_patch_values_rejected():
         assert excinfo.value.status_code == 400
 
     assert len(captured_requests) == 0
+
+
+# UTS: rest/unit/MPD3f/patch-operations-rejected-0
+async def test_mpd3f_patch_operations_rejected():
+    captured_requests = []
+    channel = patching_channel(f'test-MPD3f-{random_id()}', captured_requests, use_binary_protocol=False)
+
+    for make_op in [
+        lambda: MessagePatchDataOperation(op='set', path='/a'),  # MPD3f1
+        lambda: MessagePatchDataOperation(op='append', path='/text'),  # MPD3f2
+        lambda: MessagePatchDataOperation(op='append', path='/count', data=1),  # MPD3f2
+        lambda: MessagePatchDataOperation(op='append', path='/text', data='"x"', encoding='json'),  # MPD3f2
+        lambda: MessagePatchDataOperation(op='remove', path='/a', data='x'),  # MPD3f3
+        lambda: MessagePatchDataOperation(op='remove', path='/a', encoding='json'),  # MPD3f3
+        lambda: MessagePatchDataOperation(op='move', path='/a', data='/b'),  # MPD3f4
+    ]:
+        with pytest.raises(AblyException) as excinfo:
+            await channel.patch_message(Message(
+                serial='s1',
+                patches=MessagePatches(data=[
+                    MessagePatchDataOperation(op='set', path='/ok', data='fine'),
+                    make_op(),
+                ]),
+            ))
+        assert excinfo.value.code == 40000
+        assert excinfo.value.status_code == 400
+
+    assert len(captured_requests) == 0
+
+    # MPD3d — a remove whose data is null is sent, without data or encoding
+    await channel.patch_message(Message(
+        serial='s1',
+        patches=MessagePatches(data=[MessagePatchDataOperation(op='remove', path='/a', data=None)]),
+    ))
+    assert len(captured_requests) == 1
+    assert json.loads(captured_requests[0].body)['patches']['data'] == [{'op': 'remove', 'path': '/a'}]
 
 
 # UTS: rest/unit/RSL15h/patch-encrypted-channel-rejected-0

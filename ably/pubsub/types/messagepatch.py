@@ -47,8 +47,12 @@ _INVALID_DATA = 'the message data is not valid JSON'
 
 # ---- Encoding a patch to send ----
 
+# The data of an operation constructed without one, which differs from None: a set of None is JSON null.
+_ABSENT = object()
+
+
 def _invalid(message: str) -> AblyException:
-    # MPD3b: an operation that cannot be sent.
+    # MPD3b, MPD3f: an operation that cannot be sent.
     return AblyException(message, 400, 40000)
 
 
@@ -107,18 +111,19 @@ class MessagePatchDataOperation:
 
       - ``set``: a ``str``, or any JSON value: a dict, list, number, bool or ``None`` (JSON ``null``), which
         is sent as its JSON text with the encoding ``json`` (MPD3c). Without a ``path``, it can also be
-        ``bytes``, to make the whole of the data binary.
+        ``bytes``, to make the whole of the data binary. It is required.
       - ``append``: a ``str``, with no ``encoding``. Without a ``path``, it can also be ``bytes``, to
         append to binary data.
-      - ``remove``: none.
+      - ``remove``: none, or ``None``.
 
       It can be binary only for an operation without a ``path``.
     - ``encoding``: ``'json'`` if ``data`` is a string holding JSON text to send as such, and otherwise
       empty (MPD2d). When sending, no other encoding is allowed.
 
     The constructor fails with an ``AblyException`` with code 40000 for an operation that cannot be sent:
-    an unknown ``op``, binary ``data`` with a ``path`` or an ``encoding``, an ``encoding`` other than
-    ``'json'`` (MPD3b), or ``data`` that does not suit the ``op``; and with code 40013 for a value JSON
+    binary ``data`` with a ``path`` or an ``encoding``, an ``encoding`` other than ``'json'`` (MPD3b), a
+    ``set`` without ``data``, ``data`` or an ``encoding`` that does not suit the ``op``, or an unknown
+    ``op`` (MPD3f); and with code 40013 for a value JSON
     cannot hold.
 
     On receipt the value is decoded as a message's data is (MPD4), so it is the value that was published:
@@ -134,17 +139,22 @@ class MessagePatchDataOperation:
         MessagePatchDataOperation('remove', path='/draft')
     """
 
-    def __init__(self, op: Union[MessagePatchOp, str], path: Optional[str] = None, data: Any = None,
+    def __init__(self, op: Union[MessagePatchOp, str], path: Optional[str] = None, data: Any = _ABSENT,
                  encoding: Optional[str] = None):
         op = _known_op(op)
         encoding = encoding or ''
         if op == SET:
+            # MPD3f1: a set requires data; None is a value, JSON null (MPD3c).
+            if data is _ABSENT:
+                raise _invalid('A set patch operation requires data: pass data=None to set JSON null')
             _check_sendable(path, data, encoding)
             if _is_binary(data):
                 data = bytes(data)
             elif not isinstance(data, str):
                 _to_json_text(data)  # fails now for a value JSON cannot hold, rather than when sent
         elif op == APPEND:
+            # MPD3f2
+            data = None if data is _ABSENT else data
             _check_sendable(path, data, encoding)
             if _is_binary(data):
                 data = bytes(data)
@@ -152,9 +162,12 @@ class MessagePatchDataOperation:
                 raise _invalid('An append patch operation requires data that is a string, or binary without a '
                                'path, with no encoding')
         elif op == REMOVE:
+            # MPD3f3: no data, or None, and no encoding; sent without either (MPD3d).
+            data = None if data is _ABSENT else data
             if data is not None or encoding:
                 raise _invalid('A remove patch operation has no data or encoding')
         else:
+            # MPD3f4
             raise _invalid(f"Unknown patch operation {op!r}: use 'set', 'append' or 'remove'")
         self.__op = op
         self.__path = path
