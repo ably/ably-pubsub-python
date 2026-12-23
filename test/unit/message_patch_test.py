@@ -24,7 +24,7 @@ def test_received_operation_the_constructor_refuses_is_kept_and_not_sent(op):
 
     with pytest.raises(AblyException) as excinfo:
         patches.as_dict()
-    assert excinfo.value.code == 40000
+    assert excinfo.value.code == 40039
     assert excinfo.value.status_code == 400
 
 

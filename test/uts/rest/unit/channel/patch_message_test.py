@@ -196,7 +196,7 @@ async def test_mpd3b_patch_values_rejected():
                 serial='s1',
                 patches=MessagePatches(data=[make_op()]),
             ))
-        assert excinfo.value.code == 40000
+        assert excinfo.value.code == 40039
         assert excinfo.value.status_code == 400
 
     assert len(captured_requests) == 0
@@ -224,7 +224,7 @@ async def test_mpd3f_patch_operations_rejected():
                     make_op(),
                 ]),
             ))
-        assert excinfo.value.code == 40000
+        assert excinfo.value.code == 40039
         assert excinfo.value.status_code == 400
 
     assert len(captured_requests) == 0

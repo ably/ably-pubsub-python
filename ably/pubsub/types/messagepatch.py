@@ -53,7 +53,7 @@ _ABSENT = object()
 
 def _invalid(message: str) -> AblyException:
     # MPD3b, MPD3f: an operation that cannot be sent.
-    return AblyException(message, 400, 40000)
+    return AblyException(message, 400, 40039)
 
 
 def _to_json_text(value) -> str:
@@ -83,7 +83,7 @@ def _validated_data(op, path, data, encoding: str):
     """Checks that an operation can be sent, whether the user built it or it was received, and returns its
     ``data`` normalised: ``None`` where there is none, and binary as ``bytes``.
 
-    :raises AblyException: with code 40000 for an operation that cannot be sent (MPD3b, MPD3f), and with code
+    :raises AblyException: with code 40039 for an operation that cannot be sent (MPD3b, MPD3f), and with code
         40013 for a value JSON cannot hold.
     """
     if op == SET:
@@ -156,7 +156,7 @@ class MessagePatchDataOperation:
     - ``encoding``: ``'json'`` if ``data`` is a string holding JSON text to send as such, and otherwise
       empty (MPD2d). When sending, no other encoding is allowed.
 
-    The constructor fails with an ``AblyException`` with code 40000 for an operation that cannot be sent:
+    The constructor fails with an ``AblyException`` with code 40039 for an operation that cannot be sent:
     binary ``data`` with a ``path`` or an ``encoding``, an ``encoding`` other than ``'json'`` (MPD3b), a
     ``set`` without ``data``, ``data`` or an ``encoding`` that does not suit the ``op``, or an unknown
     ``op`` (MPD3f); and with code 40013 for a value JSON cannot hold.
@@ -220,7 +220,7 @@ class MessagePatchDataOperation:
         """The operation in its wire form, with its value encoded per MPD3: binary as MessagePack binary if
         ``binary``, and otherwise as Base64.
 
-        :raises AblyException: with code 40000 for a received operation that the constructor would refuse
+        :raises AblyException: with code 40039 for a received operation that the constructor would refuse
             (MPD3b, MPD3f), such as one with an unknown ``op`` or an encoding that could not be decoded.
         """
         data = _validated_data(self.op, self.path, self.__data, self.encoding)
