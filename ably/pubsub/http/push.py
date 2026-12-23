@@ -5,7 +5,13 @@ from ably.pubsub.types.channelsubscription import (
     channels_response_processor,
 )
 from ably.pubsub.types.device import DeviceDetails, device_details_response_processor
+from ably.pubsub.util import case
 from ably.pubsub.util.exceptions import InvalidArgumentException
+
+
+def format_list_params(params):
+    # Not format_params(**params), which also rejects a limit above 1000
+    return format_params({case.snake_to_camel(key): value for key, value in params.items() if value is not None})
 
 
 class Push:
@@ -90,7 +96,7 @@ class PushDeviceRegistrations:
         :Parameters:
         - `**params`: the parameters used to filter the list
         """
-        path = '/push/deviceRegistrations' + format_params(params)
+        path = '/push/deviceRegistrations' + format_list_params(params)
         return await PaginatedResult.paginated_query(
             self.ably.http, url=path,
             response_processor=device_details_response_processor)
@@ -123,6 +129,8 @@ class PushDeviceRegistrations:
         :Parameters:
         - `**params`: the parameters that identify the devices to remove
         """
+        # format_params(**params) would drop None values, which could leave this DELETE unfiltered
+        params = {case.snake_to_camel(key): value for key, value in params.items()}
         path = '/push/deviceRegistrations' + format_params(params)
         await self.ably.http.delete(path)
 
@@ -143,7 +151,7 @@ class PushChannelSubscriptions:
         :Parameters:
         - `**params`: the parameters used to filter the list
         """
-        path = '/push/channelSubscriptions' + format_params(params)
+        path = '/push/channelSubscriptions' + format_list_params(params)
         return await PaginatedResult.paginated_query(self.ably.http, url=path,
                                                      response_processor=channel_subscriptions_response_processor)
 
@@ -154,7 +162,7 @@ class PushChannelSubscriptions:
         :Parameters:
         - `**params`: the parameters used to filter the list
         """
-        path = '/push/channels' + format_params(params)
+        path = '/push/channels' + format_list_params(params)
         return await PaginatedResult.paginated_query(self.ably.http, url=path,
                                                      response_processor=channels_response_processor)
 
