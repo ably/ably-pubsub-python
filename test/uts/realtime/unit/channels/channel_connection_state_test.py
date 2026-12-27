@@ -18,7 +18,6 @@ from test.uts.helpers.client import (
     realtime_client,
 )
 from test.uts.helpers.clock import FakeClock, advance_to_connection_state, settle
-from test.uts.helpers.deviations import deviation
 from test.uts.helpers.mock_websocket import (
     CONNECTED_MESSAGE_NO_IDLE,
     MockWebSocket,
@@ -163,7 +162,6 @@ async def test_rtl3e_disconnected_attaching_noop():
 
 
 # UTS: realtime/unit/RTL3a/failed-attached-to-failed-0
-@deviation
 async def test_rtl3a_failed_attached_to_failed():
     channel_name = 'test-RTL3a-attached'
 
@@ -197,7 +195,6 @@ async def test_rtl3a_failed_attached_to_failed():
 
 
 # UTS: realtime/unit/RTL3a/failed-attaching-to-failed-1
-@deviation
 async def test_rtl3a_failed_attaching_to_failed():
     channel_name = 'test-RTL3a-attaching'
 

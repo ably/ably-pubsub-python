@@ -33,8 +33,8 @@ parametrized over a table of fixtures the specification gives inline; and five
 `objects/unit` tests are parametrized, three over a table and two over the scenarios the
 specification loops through. That turns 1513 derived tests into 1640 pytest cases.
 
-Of **1504 Test IDs, derived as 1513 tests and run as 1640 pytest cases**: 1336 Test IDs
-(1345 tests, 1470 cases) pass, 141 (141 tests, 143 cases) are gated behind
+Of **1504 Test IDs, derived as 1513 tests and run as 1640 pytest cases**: 1341 Test IDs
+(1350 tests, 1475 cases) pass, 136 (136 tests, 138 cases) are gated behind
 `RUN_DEVIATIONS`, and 27 (27 tests, 27 cases) cannot be run at all. The three groups are
 disjoint: two Test IDs have a gated part and a passing part — `TI1`, as two functions, and
 `TO/endpoint-affects-host`, as one parametrized test — and are counted with the gated,
@@ -45,16 +45,16 @@ the Test IDs come from `uts/rest/unit` (531 tests, 564 cases), 486 from
 `uts/rest/integration` (84, 122), 73 from `uts/realtime/integration` (73, 95) and 17 from
 `uts/objects/integration` (17, 29); 8 of the REST integration ids (8, 8), 30 of the
 realtime ones (30, 30) and 5 of the objects ones (5, 5) come from the `proxy` package
-within each. Of the gated Test IDs 63 are REST and 78 realtime, which is 64 REST cases
-and 79 realtime. None of the 339 objects Test IDs is gated or unrunnable.
+within each. Of the gated Test IDs 63 are REST and 73 realtime, which is 64 REST cases
+and 74 realtime. None of the 339 objects Test IDs is gated or unrunnable.
 A further 148 pytest cases cover the harness itself and are not derived from a
 specification: 130 under `helpers/`, for the mocks, and 18 under `objects/helpers/`, for
 the objects builders and the synced-channel mock.
 
-The 128 gated Test IDs that record SDK non-compliance — 128 tests, 130 cases — reduce to
-**52 distinct root causes**, 15 on the REST side and 37 on the realtime side. One further
+The 123 gated Test IDs that record SDK non-compliance — 123 tests, 125 cases — reduce to
+**51 distinct root causes**, 15 on the REST side and 36 on the realtime side. One further
 defect is recorded below with no test of its own, because the specification's test
-cannot discriminate (RTP18a), so the file carries **53 SDK root causes** in all. The
+cannot discriminate (RTP18a), so the file carries **52 SDK root causes** in all. The
 remaining 13 gated Test IDs are specification faults, and reduce to 9. The objects tier
 records no SDK non-compliance; its specification faults are all corrected or worked
 around in tests that pass, and reduce to the seven candidate issues O.1–O.7, none of
@@ -1091,68 +1091,6 @@ option is gone, after RTN16d has done its first phase against the sandbox throug
 | TP5 | `size` on `PresenceMessage`. Published messages are measured per TM6 and checked against `max_message_size` (RSL1i, TO3l8), but presence messages are measured by nothing, and neither type exposes its size | 1 |
 
 ### Connection
-
-#### A connection-level ERROR bypasses everything that matters on a failure — 5 tests
-
-**Spec points:** RTL3a, RTN7e.
-
-`ConnectionManager.on_error` ends with `enact_state_change(ConnectionState.FAILED, exception)`
-(`connectionmanager.py:477`) rather than `notify_state`. Everything a connection failure
-has to do lives in `notify_state`: `cancel_transition_timer` (`:664`),
-`fail_queued_messages` (`:689`) and `channels._propagate_connection_interruption`
-(`:690`). An ERROR `ProtocolMessage` — the commonest way a connection actually fails —
-skips all three.
-
-| Consequence | Spec point |
-|---|---|
-| ATTACHING and ATTACHED channels are not failed. They stay as they were, `error_reason` stays null, no state change is emitted, and a pending `attach()` never returns | RTL3a |
-| Pending publishes neither resolve nor reject. The publish hangs for good | RTN7e |
-| The transition and suspend timers are left running | RTN14, RTN21 |
-
-Every *other* route to FAILED goes through `notify_state` and behaves correctly — an
-incompatible `clientId` (`:422`) and the two authorize failures (`:483`, `:487`) — so this
-is specific to the ERROR path. Two batches found the two halves independently; **it is one
-issue, not two.**
-
-The same shape holds against the real server. An ERROR 50000/500 injected onto an
-established connection through `uts-proxy` took the connection to FAILED with the right
-`error_reason` and made no further `ws_connect`, while both attached channels stayed
-**ATTACHED with `error_reason is None`** and emitted no state change — the first
-observation of the channel half against the sandbox rather than a mock.
-
-The left-running timers are observable too, on any connection the server fails with an
-ERROR. A client whose configured `clientId` does not match its token reaches FAILED on the
-server's 40102/401 and then emits a **further** state change about ten seconds afterwards:
-`DISCONNECTED, 50003/504 "Connection cancelled due to request timeout"`. The CONNECTING
-transition timer started at `:579` is still running, and `on_transition_timer_expire`
-(`:711-718`) calls `notify_state` when it fires. Measured sequence:
-
-```
-connecting → disconnected  80019/401 'Client configured authentication provider request failed'
-connecting → failed        40102/401 'invalid clientId for credentials'
-           → disconnected  50003/504 'Connection cancelled due to request timeout'
-```
-
-No test of the suite asserts that last transition, because each asserts within its own
-wait, but anyone writing a test that sits on a FAILED connection for longer than
-`realtimeRequestTimeout` will meet it.
-
-**Tests affected:** `test_rtl3a_failed_attached_to_failed` and
-`test_rtl3a_failed_attaching_to_failed` fail on `assert channel.state == ChannelState.FAILED`
-with `attached` and `attaching`; `test_rtn7e_pending_fail_failed` and
-`test_rtn7e_error_represents_reason` fail with `asyncio.TimeoutError` from the bounded await
-on the publish. `test_rtl3a_other_states_unaffected` passes, but only because nothing happens
-at all; it becomes a real test of RTL3a once this is fixed.
-`realtime/integration/proxy/connection_resume_test.py::test_rtn15j_fatal_error_established_conn`
-is the fifth, and the one that reaches the defect through a real transport: it fails on the
-channel state its two attached channels never leave.
-
-Note that `client.connection.error_reason` *is* populated correctly with the ERROR's
-80019/400, so the reason RTN7e asks for is in hand at the point a fix would need it. The
-code comment at `connectionmanager.py:411` also justifies omitting a `msgSerial` reset with
-"we fail all pending messages on disconnect per RTN7e" — which this defect makes false.
-
-**Status:** open bug.
 
 #### The connection id, key and details are cleared on SUSPENDED — 2 tests
 
@@ -2520,22 +2458,6 @@ alone: CONNECTED held for the whole wait, `error_reason is None`, no retry.
 `test/uts/realtime/unit/connection/connection_failures_test.py -k rtn15h3`
 `test/uts/realtime/integration/proxy/connection_resume_test.py -k rtn15h3`
 
-**1.2 A connection-level ERROR skips every failure action.** RTL3a, RTN7e.
-`on_error` ends with `enact_state_change(FAILED, …)` (`connectionmanager.py:477`) instead of
-`notify_state`, so `cancel_transition_timer` (`:664`), `fail_queued_messages` (`:689`) and
-`channels._propagate_connection_interruption` (`:690`) are all skipped. Channels are left
-ATTACHED or ATTACHING with a null `error_reason` and no state change; a pending `attach()`
-never returns; pending publishes never resolve **or** reject; the transition and suspend
-timers keep running. Every other route to FAILED goes through `notify_state` and is correct,
-so the fix is one line. Two batches found the two halves independently; it is one issue.
-Confirmed end to end against the sandbox: an injected ERROR 50000/500 left both attached
-channels ATTACHED with a null `error_reason` and no state change, and the left-running
-transition timer surfaces as a spurious `DISCONNECTED 50003/504` about ten seconds after a
-connection fails.
-`test/uts/realtime/unit/channels/channel_connection_state_test.py -k rtl3a`
-`test/uts/realtime/unit/channels/channel_publish_pending_test.py -k rtn7e`
-`test/uts/realtime/integration/proxy/connection_resume_test.py -k rtn15j`
-
 **1.5 A presence action on a DETACHED channel re-attaches and then hangs.** RTL11, RTP8g.
 Both require an immediate error with nothing sent. `_enter_or_update_client` groups DETACHED
 with INITIALIZED (`presence.py:258-264`), starts an implicit attach and queues the message,
@@ -2673,7 +2595,8 @@ changes, but `_send_protocol_message_on_connected_state` resends each requeued m
 its **original** serial, so after a failed resume two messages go out as 0 and 1 and the next
 *new* publish also goes out as 0 — a duplicate serial on one connection, which RTN7b forbids.
 The code comment at `:411` justifies omitting the reset with "we fail all pending messages on
-disconnect per RTN7e", which issue 1.2 above proves false. No gated test: the UTS test for
+disconnect per RTN7e", which is false: RTN7e fails them on SUSPENDED, CLOSED and FAILED,
+and a DISCONNECTED keeps them to resend. No gated test: the UTS test for
 this cannot distinguish the behaviours (recorded under UTS Spec Errors), so the finding is
 the output.
 
@@ -2769,11 +2692,12 @@ there should be none — and so is I.6; I.5 is tier 3, a presence member silentl
 set with nothing to report it.
 
 The realtime integration tier also put four defects the unit tier had already recorded in
-front of the real server, and those extend the entries above rather than opening issues of
-their own: the RTN15h3 stall (1.1), the connection-level ERROR (1.2), the unused
-`connectionStateTtl`, and connection recovery (tier 4). A fifth, the missing channel-level
-handling for a decode error other than 40018, is reached there through a genuine
-server-sent delta rather than through the specification's unreachable fixture.
+front of the real server. Three extend the entries above rather than opening issues of
+their own: the RTN15h3 stall (1.1), the unused `connectionStateTtl`, and connection
+recovery (tier 4); the fourth, a connection-level ERROR that skipped every failure action,
+has since been fixed. A fifth, the missing channel-level handling for a decode error other
+than 40018, is reached there through a genuine server-sent delta rather than through the
+specification's unreachable fixture.
 
 **I.1 `Rest#request` never renews an expired token.** RSC10, RSC19. Every other REST
 operation renews and retries on a 40140–40149; `Rest#request` returns the 401 to the
@@ -3377,8 +3301,8 @@ The header states how many derived tests there are, how many pass, how many are
 gated and how many cannot run. Those numbers are the check that the file is still
 true: in pytest cases, the gated count must equal the number of failures under
 `RUN_DEVIATIONS=1`, and gated plus unrunnable must equal the number of skips without
-it. As of this writing that is 143 failures, 1618 passes and 27 skips with the variable
-set, and 170 skips and 1618 passes without it, the 1618 being 1470 derived cases and 148
+it. As of this writing that is 138 failures, 1623 passes and 27 skips with the variable
+set, and 165 skips and 1623 passes without it, the 1623 being 1475 derived cases and 148
 harness ones — 130 under `helpers/` and 18 under `objects/helpers/`. Those figures need
 the `submodules` checkout CI makes: without it, three `rest/unit/encoding` tests that read
 the ably-common fixtures skip as well. The tiers are told apart by the junit report's

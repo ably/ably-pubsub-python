@@ -28,7 +28,6 @@ from test.uts.helpers.client import (
     poll_until,
 )
 from test.uts.helpers.clock import FakeClock, settle
-from test.uts.helpers.deviations import deviation
 from test.uts.helpers.mock_websocket import MockWebSocket, connected_message
 from test.uts.realtime.unit.channels.channel_publish_test import (
     CONNECTED_MESSAGE,
@@ -122,12 +121,6 @@ async def test_rtn7e_pending_fail_closed():
 
 
 # UTS: realtime/unit/RTN7e/pending-fail-failed-2
-# DEVIATION RTN7e: a connection-level ERROR reaches FAILED through
-# `ConnectionManager.on_error` -> `enact_state_change`
-# (`ably/realtime/connectionmanager.py:477`), which never calls
-# `fail_queued_messages`. The message stays pending and the publish never resolves.
-# See deviations.md.
-@deviation
 async def test_rtn7e_pending_fail_failed():
     channel_name = f'test-RTN7e-failed-{random_id()}'
     attempt_count = 0
@@ -194,11 +187,6 @@ async def test_rtn7e_multiple_pending_fail():
 
 
 # UTS: realtime/unit/RTN7e/error-represents-reason-4
-# DEVIATION RTN7e: as for `pending-fail-failed-2`, nothing fails the pending message when
-# a connection-level ERROR drives the connection to FAILED, so no error reaches the
-# publish at all — let alone the one that caused the state change. The connection's own
-# `error_reason` does carry it. See deviations.md.
-@deviation
 async def test_rtn7e_error_represents_reason():
     channel_name = f'test-RTN7e-error-reason-{random_id()}'
 
