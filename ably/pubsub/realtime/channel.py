@@ -1185,8 +1185,8 @@ class Channels(HttpChannels):
             ConnectionState.SUSPENDED: ChannelState.SUSPENDED,
         }
 
-        for channel_name in self.__all:
-            channel = self.__all[channel_name]
+        # A copy, since a listener may release its channel here
+        for channel in list(self.__all.values()):
             if channel.state in from_channel_states:
                 channel._notify_state(connection_to_channel_state[state], reason)
 
