@@ -489,7 +489,7 @@ class ConnectionManager(EventEmitter):
         if is_token_error(exception):  # RTN14b
             await self.on_token_error(exception)
         else:
-            self.enact_state_change(ConnectionState.FAILED, exception)
+            self.notify_state(ConnectionState.FAILED, exception)
 
     def on_error_from_authorize(self, exception: AblyException) -> None:
         log.info("ConnectionManager.on_error_from_authorize(): err = %s", exception)

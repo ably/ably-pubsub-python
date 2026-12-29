@@ -535,7 +535,6 @@ async def test_rtn15h3_non_token_error_reconnects(realtime_sandbox, proxy_sessio
 
 
 # UTS: realtime/proxy/RTN15j/fatal-error-established-conn-0
-@deviation
 async def test_rtn15j_fatal_error_established_conn(realtime_sandbox, proxy_session):
     # No rules: the ERROR is injected imperatively once the connection and both channels
     # are up.
