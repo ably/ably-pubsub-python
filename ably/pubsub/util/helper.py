@@ -35,7 +35,7 @@ def unix_time_ms():
 
 
 def is_token_error(exception):
-    return 40140 <= exception.code < 40150
+    return exception.code is not None and 40140 <= exception.code < 40150
 
 
 def extract_url_params(url: str) -> Tuple[str, Dict[str, str]]:

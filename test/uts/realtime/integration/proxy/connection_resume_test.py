@@ -473,7 +473,6 @@ async def test_rtn15h1_token_error_nonrenewable_failed(realtime_sandbox, proxy_s
 
 
 # UTS: realtime/proxy/RTN15h3/non-token-error-reconnects-0
-@deviation
 async def test_rtn15h3_non_token_error_reconnects(realtime_sandbox, proxy_session):
     session = await proxy_session(rules=[{
         'match': {'type': 'delay_after_ws_connect', 'delayMs': 1000},

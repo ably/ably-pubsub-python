@@ -3,6 +3,7 @@
 Spec points: RTN14h, RTN15, RTN15a, RTN15b, RTN15c, RTN15d, RTN15e, RTN15h, RTN15j
 """
 
+import asyncio
 import time
 
 from ably.pubsub.realtime.connection import ConnectionState
@@ -145,7 +146,6 @@ async def test_rtn15h2_token_error_renew_fails():
 
 
 # UTS: realtime/unit/RTN15h3/non-token-error-resume-0
-@deviation
 async def test_rtn15h3_non_token_error_resume():
     connection_attempts = []
 
@@ -173,6 +173,105 @@ async def test_rtn15h3_non_token_error_resume():
     assert client.connection.connection_manager.connection_id == original_connection_id
     assert len(connection_attempts) == 2
     assert connection_attempts[1].url.query_params['resume'] == 'key-1'
+
+
+async def _disconnected_client_reconnects(disconnected_message, **options):
+    attempts = []
+
+    def on_connection_attempt(conn):
+        attempts.append(conn)
+        conn.respond_with_success(connected_message('connection-1', connectionKey='key-1'))
+
+    mock_ws = MockWebSocket(on_connection_attempt=on_connection_attempt)
+    client = realtime_client(mock_ws, key='appId.keyId:keySecret', **options)
+
+    client.connect()
+    await await_connection_state(client, ConnectionState.CONNECTED)
+    mock_ws.send_to_client_and_close(disconnected_message)
+    await await_connection_state(client, ConnectionState.CONNECTING, timeout=2.0)
+    await await_connection_state(client, ConnectionState.CONNECTED)
+    assert len(attempts) == 2
+    assert attempts[1].url.query_params['resume'] == 'key-1'
+
+
+# RTN15h3: a DISCONNECTED error without statusCode must not raise TypeError
+async def test_rtn15h3_disconnected_without_status_code_resume():
+    await _disconnected_client_reconnects({
+        'action': DISCONNECTED_ACTION,
+        'error': {'code': 80003, 'message': 'Connection closed'},
+    })
+
+
+# RTN15h3: a DISCONNECTED without any error still reconnects
+async def test_rtn15h3_disconnected_without_error_resume():
+    await _disconnected_client_reconnects({'action': DISCONNECTED_ACTION})
+
+
+# RTN15h3: a non-5xx, non-token DISCONNECTED error reconnects
+async def test_rtn15h3_disconnected_4xx_resume():
+    await _disconnected_client_reconnects({
+        'action': DISCONNECTED_ACTION,
+        'error': {'code': 80003, 'statusCode': 400, 'message': 'Bad'},
+    })
+
+
+# RTN15h3: a DISCONNECTED error with a statusCode but no code must not raise TypeError
+async def test_rtn15h3_disconnected_without_code_resume():
+    await _disconnected_client_reconnects({
+        'action': DISCONNECTED_ACTION,
+        'error': {'statusCode': 400, 'message': 'Bad'},
+    })
+
+
+# RTN17f1: a 5xx DISCONNECTED error without a code still takes the fallback path
+async def test_rtn17f1_disconnected_5xx_without_code_fallback():
+    attempts = []
+
+    def on_connection_attempt(conn):
+        attempts.append(conn)
+        conn.respond_with_success(connected_message('connection-1', connectionKey='key-1'))
+
+    mock_ws = MockWebSocket(on_connection_attempt=on_connection_attempt)
+    client = realtime_client(mock_ws, key='appId.keyId:keySecret', fallback_hosts=['fb1.example.com'])
+
+    client.connect()
+    await await_connection_state(client, ConnectionState.CONNECTED)
+    mock_ws.send_to_client_and_close({
+        'action': DISCONNECTED_ACTION,
+        'error': {'statusCode': 503, 'message': 'Service unavailable'},
+    })
+
+    for _ in range(40):
+        if len(attempts) >= 2:
+            break
+        await asyncio.sleep(0.05)
+    assert len(attempts) == 2
+    assert attempts[1].url.host == 'fb1.example.com'
+
+
+# RTN17f1: when every fallback host fails, the connection leaves CONNECTED
+async def test_rtn17f1_disconnected_5xx_all_fallbacks_fail():
+    attempts = []
+
+    def on_connection_attempt(conn):
+        attempts.append(conn)
+        if len(attempts) == 1:
+            conn.respond_with_success(connected_message('connection-1', connectionKey='key-1'))
+        else:
+            conn.respond_with_dns_error()
+
+    mock_ws = MockWebSocket(on_connection_attempt=on_connection_attempt)
+    client = realtime_client(mock_ws, key='appId.keyId:keySecret', fallback_hosts=['fb1.example.com'])
+
+    client.connect()
+    await await_connection_state(client, ConnectionState.CONNECTED)
+    mock_ws.send_to_client_and_close({
+        'action': DISCONNECTED_ACTION,
+        'error': {'code': 80003, 'statusCode': 503, 'message': 'Service unavailable'},
+    })
+
+    await await_connection_state(client, ConnectionState.DISCONNECTED, timeout=2.0)
+    assert client.connection.error_reason is not None
 
 
 # UTS: realtime/unit/RTN15j/error-empty-channel-failed-0
@@ -337,7 +436,7 @@ async def test_rtn14h_resume_after_ttl():
             conn.respond_with_success(
                 connected_message('connection-1', connectionKey='key-1', connectionStateTtl=5000))
         else:
-            conn.respond_with_refused()
+            conn.respond_with_dns_error()
 
     mock_ws = MockWebSocket(on_connection_attempt=on_connection_attempt)
     clock = FakeClock()
