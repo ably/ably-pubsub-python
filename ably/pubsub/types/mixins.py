@@ -3,7 +3,7 @@ import binascii
 import json
 import logging
 
-from ably.pubsub.util.crypto import CipherData
+from ably.pubsub.util.crypto import CipherData, get_cipher
 from ably.pubsub.util.exceptions import AblyException
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,20 @@ class DecodingContext:
         self.base_payload = base_payload
         self.last_message_id = last_message_id
         self.vcdiff_decoder = vcdiff_decoder
+
+
+def _channel_cipher(cipher):
+    """Turns what the caller passed as ``cipher`` into an object with ``decrypt``.
+
+    Besides the internal channel cipher, accepts ``ChannelOptions``, ``CipherParams`` or a params dict.
+    """
+    if not cipher or hasattr(cipher, 'decrypt'):
+        return cipher
+    if hasattr(cipher, 'cipher'):  # ChannelOptions
+        cipher = cipher.cipher
+        if not cipher or hasattr(cipher, 'decrypt'):
+            return cipher
+    return get_cipher(cipher)
 
 
 class EncodeDataMixin:
@@ -116,6 +130,7 @@ class EncodeDataMixin:
                     raise AblyException('VCDiff decode failure', 400, 40018) from e
 
             elif encoding.startswith(f'{CipherData.ENCODING_ID}+'):
+                cipher = _channel_cipher(cipher)
                 if not cipher:
                     log.error('Message cannot be decrypted as the channel is '
                               'not set up for encryption & decryption')
