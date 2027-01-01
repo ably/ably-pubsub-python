@@ -149,6 +149,9 @@ class EventEmitter:
             nonlocal fired
             if fired:
                 return None
+            # deregistered (off()) earlier in this same emission: pyee still iterates its snapshot
+            if once_listener not in self.__wrapped_listeners.get((emitter, event, listener), ()):
+                return None
             fired = True
             forget()
             return wrapped_listener(*args, **kwargs)

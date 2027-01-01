@@ -232,3 +232,42 @@ def test_once_listener_runs_once_when_reemitted_reentrantly():
     emitter._emit('x', 'outer')
 
     assert calls == ['nested']
+
+
+def _removed_during_emit(remove):
+    emitter = EventEmitter()
+    calls = []
+
+    def second(value):
+        calls.append(value)
+
+    emitter.on('x', lambda value: remove(emitter, second))
+    emitter.once('x', second)
+    emitter._emit('x', 1)
+    emitter._emit('x', 2)
+    return calls
+
+
+def test_once_removed_by_off_event_listener_during_emit_does_not_fire():
+    assert _removed_during_emit(lambda e, b: e.off('x', b)) == []
+
+
+def test_once_removed_by_off_listener_during_emit_does_not_fire():
+    assert _removed_during_emit(lambda e, b: e.off(b)) == []
+
+
+def test_once_removed_by_off_all_during_emit_does_not_fire():
+    assert _removed_during_emit(lambda e, b: e.off()) == []
+
+
+def test_once_catch_all_removed_during_emit_does_not_fire():
+    emitter = EventEmitter()
+    calls = []
+
+    def second(*args):
+        calls.append(args)
+
+    emitter.on('x', lambda value: emitter.off(second))
+    emitter.once(second)
+    emitter._emit('x', 1)
+    assert calls == []
