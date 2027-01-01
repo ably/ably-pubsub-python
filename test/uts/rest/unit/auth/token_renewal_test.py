@@ -370,3 +370,90 @@ async def test_rsa4b_renewal_msgpack_response():
 
     assert result == 1234567890000
 
+
+
+# UTS: rest/unit/RSC10/request-renews-on-40142-0
+@pytest.mark.parametrize('code', [40140, 40142, 40149])
+async def test_rsc10_request_renews_on_token_error(code):
+    callback_count = 0
+    captured_requests = []
+
+    async def auth_callback(params):
+        nonlocal callback_count
+        callback_count += 1
+        return TokenDetails(token=f'token-{callback_count}', expires=now() + 3600000)
+
+    def on_request(request):
+        captured_requests.append(request)
+        if len(captured_requests) == 1:
+            request.respond_with(401, token_error_body(code, 'Token error'))
+        else:
+            request.respond_with(200, [{'channel': 'test'}])
+
+    mock_http = MockHttpClient(
+        on_connection_attempt=lambda conn: conn.respond_with_success(),
+        on_request=on_request,
+    )
+    client = rest_client(mock_http, auth_callback=auth_callback)
+
+    result = await client.request('GET', '/channels/test', version='3')
+
+    assert result.status_code == 200
+    assert callback_count == 2
+    assert len(captured_requests) == 2
+    assert captured_requests[0].headers['Authorization'] == bearer('token-1')
+    assert captured_requests[1].headers['Authorization'] == bearer('token-2')
+
+
+async def test_rsc10_request_returns_other_error_without_renewal():
+    callback_count = 0
+    request_count = 0
+
+    async def auth_callback(params):
+        nonlocal callback_count
+        callback_count += 1
+        return TokenDetails(token=f'token-{callback_count}', expires=now() + 3600000)
+
+    def on_request(request):
+        nonlocal request_count
+        request_count += 1
+        request.respond_with(401, token_error_body(40160, 'Action not permitted'))
+
+    mock_http = MockHttpClient(
+        on_connection_attempt=lambda conn: conn.respond_with_success(),
+        on_request=on_request,
+    )
+    client = rest_client(mock_http, auth_callback=auth_callback)
+
+    result = await client.request('GET', '/channels/test', version='3')
+
+    assert result.status_code == 401
+    assert callback_count == 1
+    assert request_count == 1
+
+
+async def test_rsc10_request_renews_only_once_when_token_error_persists():
+    callback_count = 0
+    request_count = 0
+
+    async def auth_callback(params):
+        nonlocal callback_count
+        callback_count += 1
+        return TokenDetails(token=f'token-{callback_count}', expires=now() + 3600000)
+
+    def on_request(request):
+        nonlocal request_count
+        request_count += 1
+        request.respond_with(401, token_error_body(40142, 'Token expired'))
+
+    mock_http = MockHttpClient(
+        on_connection_attempt=lambda conn: conn.respond_with_success(),
+        on_request=on_request,
+    )
+    client = rest_client(mock_http, auth_callback=auth_callback)
+
+    result = await client.request('GET', '/channels/test', version='3')
+
+    assert result.status_code == 401
+    assert callback_count == 2
+    assert request_count == 2

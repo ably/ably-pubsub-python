@@ -2686,9 +2686,9 @@ none of these shows up as a failure — which is why they are easy to lose.
 
 The five tiers above classify the realtime unit derivation; the REST unit derivation's
 candidates went upstream as [#709](https://github.com/ably/ably-python/issues/709)–[#712](https://github.com/ably/ably-python/issues/712).
-Three further defects came out of the two integration tiers, and none of them is filed; each
-keeps the label it was first given. I.1 is tier 2 by the ranking above — an error where
-there should be none — and so is I.6; I.5 is tier 3, a presence member silently leaving the
+Two further defects came out of the two integration tiers, and neither is filed; each
+keeps the label it was first given. I.6 is tier 2 by the ranking above — an error where
+there should be none; I.5 is tier 3, a presence member silently leaving the
 set with nothing to report it.
 
 The realtime integration tier also put four defects the unit tier had already recorded in
@@ -2698,16 +2698,6 @@ recovery (tier 4); the fourth, a connection-level ERROR that skipped every failu
 has since been fixed. A fifth, the missing channel-level handling for a decode error other
 than 40018, is reached there through a genuine server-sent delta rather than through the
 specification's unreachable fixture.
-
-**I.1 `Rest#request` never renews an expired token.** RSC10, RSC19. Every other REST
-operation renews and retries on a 40140–40149; `Rest#request` returns the 401 to the
-caller. It is the only call site passing `raise_on_error=False` (`ably/rest/rest.py:145`),
-so `make_request` skips `raise_for_response`, nothing raises, and the reactive branch of
-`reauth_if_expired` (`ably/http/http.py:19-42`) never runs; the pre-emptive branch is
-separately inert, because `token_details_has_expired()` returns `False` with no time
-offset. The same expired token renews correctly through `publish()`. A fix has to separate
-the two meanings `raise_on_error` carries.
-`test/uts/rest/integration/auth_test.py -k rsc10`
 
 **I.5 RTP17i re-entry never runs on a channel that is already ATTACHED.** RTP17i, RTP17g.
 `RealtimePresence.on_attached()` is reached only from `RealtimeChannel._notify_state()`, and

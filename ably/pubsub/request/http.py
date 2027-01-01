@@ -16,6 +16,14 @@ from ably.pubsub.util.helper import extract_url_params, is_token_error
 log = logging.getLogger(__name__)
 
 
+def _is_token_error_response(response):
+    try:
+        AblyException.raise_for_response(response)
+    except AblyException as e:
+        return is_token_error(e)
+    return False
+
+
 def reauth_if_expired(func):
     @functools.wraps(func)
     async def wrapper(rest, *args, **kwargs):
@@ -32,13 +40,21 @@ def reauth_if_expired(func):
             retried = False
 
         try:
-            return await func(rest, *args, **kwargs)
+            response = await func(rest, *args, **kwargs)
         except AblyException as e:
             if is_token_error(e) and not retried:
                 await auth.authorize()
                 return await func(rest, *args, **kwargs)
 
             raise e
+
+        # With raise_on_error=False (e.g. client.request()) an error response is returned instead of
+        # raised, so look for an expired-token error in it to renew the token and retry once
+        if not retried and not kwargs.get("raise_on_error", True) and _is_token_error_response(response):
+            await auth.authorize()
+            return await func(rest, *args, **kwargs)
+
+        return response
 
     return wrapper
 
