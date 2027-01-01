@@ -1,3 +1,7 @@
+import asyncio
+
+import pytest
+
 from ably.pubsub.util.eventemitter import EventEmitter
 
 
@@ -191,3 +195,40 @@ def test_off_listener_without_event_keeps_other_listeners():
     emitter._emit('alpha', 1)
 
     assert received == [('o', 1)]
+
+
+@pytest.mark.asyncio
+async def test_once_async_listener_runs_once_for_emits_in_same_tick():
+    emitter = EventEmitter()
+    calls = []
+
+    async def listener(value):
+        calls.append(value)
+
+    emitter.once('x', listener)
+    emitter._emit('x', 1)
+    emitter._emit('x', 2)
+    await asyncio.sleep(0.01)
+
+    assert calls == [1]
+    assert len(emitter._EventEmitter__wrapped_listeners) == 0
+
+
+def test_once_listener_runs_once_when_reemitted_reentrantly():
+    emitter = EventEmitter()
+    calls = []
+    state = {'nested': False}
+
+    def reemit(value):
+        if not state['nested']:
+            state['nested'] = True
+            emitter._emit('x', 'nested')
+
+    def listener(value):
+        calls.append(value)
+
+    emitter.on('x', reemit)
+    emitter.once('x', listener)
+    emitter._emit('x', 'outer')
+
+    assert calls == ['nested']

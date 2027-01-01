@@ -141,14 +141,17 @@ class EventEmitter:
             except KeyError:
                 pass
 
-        if is_coroutine_function(listener):
-            async def once_listener(*args, **kwargs):
-                forget()
-                await wrapped_listener(*args, **kwargs)
-        else:
-            def once_listener(*args, **kwargs):
-                forget()
-                wrapped_listener(*args, **kwargs)
+        fired = False
+
+        # always synchronous (like pyee's own once): the registration is spent at emit time, even when
+        # the listener is a coroutine function, which pyee then schedules from the returned coroutine
+        def once_listener(*args, **kwargs):
+            nonlocal fired
+            if fired:
+                return None
+            fired = True
+            forget()
+            return wrapped_listener(*args, **kwargs)
 
         self.__register(emitter, event, listener, once_listener)
 
