@@ -20,7 +20,6 @@ import pytest
 from ably.pubsub.transport.defaults import Defaults
 from ably.pubsub.util.exceptions import AblyException
 from test.uts.helpers.client import sandbox_rest_client
-from test.uts.helpers.deviations import deviation
 from test.uts.helpers.sandbox import extract_key_name, extract_key_secret, generate_jwt, random_id
 
 # The specification's `ttl: 3600000`, an hour in milliseconds.
@@ -144,7 +143,6 @@ async def test_rsa4_invalid_credentials_rejected(sandbox):
 
 
 # UTS: rest/integration/RSC10/token-renewal-expired-jwt-0
-@deviation
 async def test_rsc10_token_renewal_expired_jwt(sandbox):
     api_key = sandbox.key_str
     issued_tokens = []
