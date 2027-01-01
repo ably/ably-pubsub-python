@@ -33,8 +33,8 @@ parametrized over a table of fixtures the specification gives inline; and five
 `objects/unit` tests are parametrized, three over a table and two over the scenarios the
 specification loops through. That turns 1513 derived tests into 1640 pytest cases.
 
-Of **1504 Test IDs, derived as 1513 tests and run as 1640 pytest cases**: 1341 Test IDs
-(1350 tests, 1475 cases) pass, 136 (136 tests, 138 cases) are gated behind
+Of **1504 Test IDs, derived as 1513 tests and run as 1640 pytest cases**: 1343 Test IDs
+(1352 tests, 1477 cases) pass, 134 (134 tests, 136 cases) are gated behind
 `RUN_DEVIATIONS`, and 27 (27 tests, 27 cases) cannot be run at all. The three groups are
 disjoint: two Test IDs have a gated part and a passing part — `TI1`, as two functions, and
 `TO/endpoint-affects-host`, as one parametrized test — and are counted with the gated,
@@ -45,16 +45,16 @@ the Test IDs come from `uts/rest/unit` (531 tests, 564 cases), 486 from
 `uts/rest/integration` (84, 122), 73 from `uts/realtime/integration` (73, 95) and 17 from
 `uts/objects/integration` (17, 29); 8 of the REST integration ids (8, 8), 30 of the
 realtime ones (30, 30) and 5 of the objects ones (5, 5) come from the `proxy` package
-within each. Of the gated Test IDs 63 are REST and 73 realtime, which is 64 REST cases
-and 74 realtime. None of the 339 objects Test IDs is gated or unrunnable.
+within each. Of the gated Test IDs 63 are REST and 71 realtime, which is 64 REST cases
+and 72 realtime. None of the 339 objects Test IDs is gated or unrunnable.
 A further 148 pytest cases cover the harness itself and are not derived from a
 specification: 130 under `helpers/`, for the mocks, and 18 under `objects/helpers/`, for
 the objects builders and the synced-channel mock.
 
-The 123 gated Test IDs that record SDK non-compliance — 123 tests, 125 cases — reduce to
-**51 distinct root causes**, 15 on the REST side and 36 on the realtime side. One further
+The 121 gated Test IDs that record SDK non-compliance — 121 tests, 123 cases — reduce to
+**50 distinct root causes**, 15 on the REST side and 35 on the realtime side. One further
 defect is recorded below with no test of its own, because the specification's test
-cannot discriminate (RTP18a), so the file carries **52 SDK root causes** in all. The
+cannot discriminate (RTP18a), so the file carries **51 SDK root causes** in all. The
 remaining 13 gated Test IDs are specification faults, and reduce to 9. The objects tier
 records no SDK non-compliance; its specification faults are all corrected or worked
 around in tests that pass, and reduce to the seven candidate issues O.1–O.7, none of
@@ -1392,43 +1392,6 @@ path instead of the RTP2b2 `msgSerial`/`index` path.
 
 ### Presence
 
-#### `EventEmitter` keys its wrapper registry on the listener alone — 2 tests
-
-**Spec points:** RTL8b, RTP7b.
-
-`EventEmitter.on` stores the wrapper it built in `self.__wrapped_listeners[listener]`
-(`util/eventemitter.py:85`), keyed on the **listener object alone** rather than on
-`(event, listener)`. `once` does the same at `:130`. Registering one listener for a second
-event overwrites the first entry, so the wrapper registered for the first event is no longer
-reachable. `off(first_event, listener)` (`:166`) then hands pyee the *second* event's
-wrapper for the first event, and `pyee.base.EventEmitter._remove_listener` does
-`self._events[event].pop(f)`, which raises.
-
-Two further consequences of the same line: the first registration is left live, so the
-listener keeps receiving that event; and `off` sets `self.__wrapped_listeners[listener] = None`
-(`:167`) rather than deleting the entry, so any **later** `off` for that listener silently
-does nothing.
-
-Reproducible in six lines with no Ably connection:
-
-```python
-e.on('alpha', listener); e.on('beta', listener); e.off('alpha', listener)
-# KeyError: <function EventEmitter.on.<locals>.wrapped_listener>
-```
-
-This is an `EventEmitter` defect, not a channel or presence one. It affects `connection.on`,
-`channel.on`, `channel.subscribe` and `presence.subscribe` equally, and three batches
-reported it independently. It also constrains the suite: **no derived test may register one
-listener function for two events**, which is why the presence helpers register a separate
-function per event name.
-
-**Tests affected:** `test_rtl8b_unsubscribe_named_listener` and
-`test_rtp7b_unsubscribe_for_specific_action`, both `KeyError` out of
-`pyee/base.py:262`.
-
-**Status:** open bug. The registry needs to be keyed on `(event, listener)`, and to hold a
-list per key so that a listener registered twice for one event can be removed once.
-
 #### A LEAVE during a SYNC emits three `leave` events for one member — 1 test
 
 **Spec points:** RTP2h2a, RTP2h2b.
@@ -2477,23 +2440,6 @@ caller gets `TypeError: exceptions must derive from BaseException` instead of an
 guard the `raise`, and carry the DETACHED's error onto the state change.
 `test/uts/realtime/unit/channels/channel_attributes_test.py -k "rtl24 or rtl4c_error_cleared_on_attach"`
 
-**2.2 `EventEmitter` keys its wrapper registry on the listener alone.** RTL8b, RTP7b.
-`util/eventemitter.py:85` (and `:130`, for `once`) stores the wrapper under the listener
-object rather than under `(event, listener)`, so registering one listener for a second event
-overwrites the first entry and `off` for the first event hands pyee the wrong wrapper —
-`KeyError` out of `pyee/base.py:262`. The first registration is also left live, and `off`
-writes `None` rather than deleting (`:167`), so every later `off` for that listener silently
-no-ops. It affects `connection.on`, `channel.on`, `channel.subscribe` and
-`presence.subscribe` equally, and three batches found it independently. Reproducible in six
-lines with no Ably connection:
-```python
-e.on('alpha', listener); e.on('beta', listener); e.off('alpha', listener)
-# KeyError: <function EventEmitter.on.<locals>.wrapped_listener>
-```
-The registry needs an `(event, listener)` key holding a list per key.
-`test/uts/realtime/unit/channels/channel_subscribe_test.py -k rtl8b`
-`test/uts/realtime/unit/presence/realtime_presence_subscribe_test.py -k rtp7b`
-
 **2.5 `Channels._on_channel_message` subscripts before it checks.** `channel.py:1038-1045`
 does `channel = self.__all[channel_name]` and only then `if not channel:`, so a message for
 an unknown channel raises `KeyError` inside the protocol task — swallowed and logged — and
@@ -3301,8 +3247,8 @@ The header states how many derived tests there are, how many pass, how many are
 gated and how many cannot run. Those numbers are the check that the file is still
 true: in pytest cases, the gated count must equal the number of failures under
 `RUN_DEVIATIONS=1`, and gated plus unrunnable must equal the number of skips without
-it. As of this writing that is 138 failures, 1623 passes and 27 skips with the variable
-set, and 165 skips and 1623 passes without it, the 1623 being 1475 derived cases and 148
+it. As of this writing that is 136 failures, 1625 passes and 27 skips with the variable
+set, and 163 skips and 1625 passes without it, the 1625 being 1477 derived cases and 148
 harness ones — 130 under `helpers/` and 18 under `objects/helpers/`. Those figures need
 the `submodules` checkout CI makes: without it, three `rest/unit/encoding` tests that read
 the ably-common fixtures skip as well. The tiers are told apart by the junit report's
