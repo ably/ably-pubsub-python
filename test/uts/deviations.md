@@ -1392,43 +1392,6 @@ path instead of the RTP2b2 `msgSerial`/`index` path.
 
 ### Presence
 
-#### `EventEmitter` keys its wrapper registry on the listener alone — 2 tests
-
-**Spec points:** RTL8b, RTP7b.
-
-`EventEmitter.on` stores the wrapper it built in `self.__wrapped_listeners[listener]`
-(`util/eventemitter.py:85`), keyed on the **listener object alone** rather than on
-`(event, listener)`. `once` does the same at `:130`. Registering one listener for a second
-event overwrites the first entry, so the wrapper registered for the first event is no longer
-reachable. `off(first_event, listener)` (`:166`) then hands pyee the *second* event's
-wrapper for the first event, and `pyee.base.EventEmitter._remove_listener` does
-`self._events[event].pop(f)`, which raises.
-
-Two further consequences of the same line: the first registration is left live, so the
-listener keeps receiving that event; and `off` sets `self.__wrapped_listeners[listener] = None`
-(`:167`) rather than deleting the entry, so any **later** `off` for that listener silently
-does nothing.
-
-Reproducible in six lines with no Ably connection:
-
-```python
-e.on('alpha', listener); e.on('beta', listener); e.off('alpha', listener)
-# KeyError: <function EventEmitter.on.<locals>.wrapped_listener>
-```
-
-This is an `EventEmitter` defect, not a channel or presence one. It affects `connection.on`,
-`channel.on`, `channel.subscribe` and `presence.subscribe` equally, and three batches
-reported it independently. It also constrains the suite: **no derived test may register one
-listener function for two events**, which is why the presence helpers register a separate
-function per event name.
-
-**Tests affected:** `test_rtl8b_unsubscribe_named_listener` and
-`test_rtp7b_unsubscribe_for_specific_action`, both `KeyError` out of
-`pyee/base.py:262`.
-
-**Status:** open bug. The registry needs to be keyed on `(event, listener)`, and to hold a
-list per key so that a listener registered twice for one event can be removed once.
-
 #### A LEAVE during a SYNC emits three `leave` events for one member — 1 test
 
 **Spec points:** RTP2h2a, RTP2h2b.
@@ -2476,23 +2439,6 @@ caller gets `TypeError: exceptions must derive from BaseException` instead of an
 `AblyException`, and `channel.errorReason` stays null. Two fixes, worth doing separately:
 guard the `raise`, and carry the DETACHED's error onto the state change.
 `test/uts/realtime/unit/channels/channel_attributes_test.py -k "rtl24 or rtl4c_error_cleared_on_attach"`
-
-**2.2 `EventEmitter` keys its wrapper registry on the listener alone.** RTL8b, RTP7b.
-`util/eventemitter.py:85` (and `:130`, for `once`) stores the wrapper under the listener
-object rather than under `(event, listener)`, so registering one listener for a second event
-overwrites the first entry and `off` for the first event hands pyee the wrong wrapper —
-`KeyError` out of `pyee/base.py:262`. The first registration is also left live, and `off`
-writes `None` rather than deleting (`:167`), so every later `off` for that listener silently
-no-ops. It affects `connection.on`, `channel.on`, `channel.subscribe` and
-`presence.subscribe` equally, and three batches found it independently. Reproducible in six
-lines with no Ably connection:
-```python
-e.on('alpha', listener); e.on('beta', listener); e.off('alpha', listener)
-# KeyError: <function EventEmitter.on.<locals>.wrapped_listener>
-```
-The registry needs an `(event, listener)` key holding a list per key.
-`test/uts/realtime/unit/channels/channel_subscribe_test.py -k rtl8b`
-`test/uts/realtime/unit/presence/realtime_presence_subscribe_test.py -k rtp7b`
 
 **2.5 `Channels._on_channel_message` subscripts before it checks.** `channel.py:1038-1045`
 does `channel = self.__all[channel_name]` and only then `if not channel:`, so a message for

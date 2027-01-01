@@ -42,6 +42,27 @@ class EventEmitter:
         self.__all_event_emitter = AsyncIOEventEmitter()
         self.__wrapped_listeners = {}
 
+    @staticmethod
+    def __wrap_listener(listener):
+        if is_coroutine_function(listener):
+            async def wrapped_listener(*args, **kwargs):
+                try:
+                    await listener(*args, **kwargs)
+                except Exception as err:
+                    log.exception(f'EventEmitter.emit(): uncaught listener exception: {err}')
+        else:
+            def wrapped_listener(*args, **kwargs):
+                try:
+                    listener(*args, **kwargs)
+                except Exception as err:
+                    log.exception(f'EventEmitter.emit(): uncaught listener exception: {err}')
+        return wrapped_listener
+
+    def __register(self, emitter, event, listener, wrapped_listener):
+        # one list per (emitter, event, listener), so a listener registered for several
+        # events, or several times for one event, can be removed precisely
+        self.__wrapped_listeners.setdefault((emitter, event, listener), []).append(wrapped_listener)
+
     def on(self, *args):
         """
         Registers the provided listener for the specified event, if provided, and otherwise for all events.
@@ -69,20 +90,8 @@ class EventEmitter:
         else:
             raise ValueError("EventEmitter.on(): invalid args")
 
-        if is_coroutine_function(listener):
-            async def wrapped_listener(*args, **kwargs):
-                try:
-                    await listener(*args, **kwargs)
-                except Exception as err:
-                    log.exception(f'EventEmitter.emit(): uncaught listener exception: {err}')
-        else:
-            def wrapped_listener(*args, **kwargs):
-                try:
-                    listener(*args, **kwargs)
-                except Exception as err:
-                    log.exception(f'EventEmitter.emit(): uncaught listener exception: {err}')
-
-        self.__wrapped_listeners[listener] = wrapped_listener
+        wrapped_listener = self.__wrap_listener(listener)
+        self.__register(emitter, event, listener, wrapped_listener)
 
         emitter.add_listener(event, wrapped_listener)
 
@@ -114,20 +123,8 @@ class EventEmitter:
         else:
             raise ValueError("EventEmitter.on(): invalid args")
 
-        if is_coroutine_function(listener):
-            async def wrapped_listener(*args, **kwargs):
-                try:
-                    await listener(*args, **kwargs)
-                except Exception as err:
-                    log.exception(f'EventEmitter.emit(): uncaught listener exception: {err}')
-        else:
-            def wrapped_listener(*args, **kwargs):
-                try:
-                    listener(*args, **kwargs)
-                except Exception as err:
-                    log.exception(f'EventEmitter.emit(): uncaught listener exception: {err}')
-
-        self.__wrapped_listeners[listener] = wrapped_listener
+        wrapped_listener = self.__wrap_listener(listener)
+        self.__register(emitter, event, listener, wrapped_listener)
 
         emitter.once(event, wrapped_listener)
 
@@ -146,6 +143,7 @@ class EventEmitter:
         if len(args) == 0:
             self.__all_event_emitter.remove_all_listeners()
             self.__named_event_emitter.remove_all_listeners()
+            self.__wrapped_listeners.clear()
             return
         elif _is_all_event_args(*args):
             event = _all_event
@@ -158,13 +156,17 @@ class EventEmitter:
         else:
             raise ValueError("EventEmitter.once(): invalid args")
 
-        wrapped_listener = self.__wrapped_listeners.get(listener)
+        wrapped_listeners = self.__wrapped_listeners.pop((emitter, event, listener), None)
 
-        if wrapped_listener is None:
+        if not wrapped_listeners:
             return
 
-        emitter.remove_listener(event, wrapped_listener)
-        self.__wrapped_listeners[listener] = None
+        for wrapped_listener in wrapped_listeners:
+            try:
+                emitter.remove_listener(event, wrapped_listener)
+            except KeyError:
+                # a once() registration that has already fired
+                pass
 
     async def once_async(self, state=None):
         future = asyncio.Future()

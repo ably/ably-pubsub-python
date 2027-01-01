@@ -321,7 +321,6 @@ async def test_rtp7a_unsubscribe_specific_listener():
 
 
 # UTS: realtime/unit/RTP7b/unsubscribe-for-specific-action-0
-@deviation
 async def test_rtp7b_unsubscribe_for_specific_action():
     channel_name = f'test-RTP7b-{random_id()}'
 

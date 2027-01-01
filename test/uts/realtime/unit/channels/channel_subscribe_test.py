@@ -445,7 +445,6 @@ async def test_rtl8a_unsubscribe_specific_listener():
 
 
 # UTS: realtime/unit/RTL8b/unsubscribe-named-listener-0
-@deviation
 async def test_rtl8b_unsubscribe_named_listener():
     channel_name = 'test-RTL8b'
     received = []
