@@ -436,7 +436,7 @@ async def test_rtn14h_resume_after_ttl():
             conn.respond_with_success(
                 connected_message('connection-1', connectionKey='key-1', connectionStateTtl=5000))
         else:
-            conn.respond_with_dns_error()
+            conn.respond_with_refused()
 
     mock_ws = MockWebSocket(on_connection_attempt=on_connection_attempt)
     clock = FakeClock()

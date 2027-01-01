@@ -2650,10 +2650,10 @@ there should be none — and so is I.6; I.5 is tier 3, a presence member silentl
 set with nothing to report it.
 
 The realtime integration tier also put four defects the unit tier had already recorded in
-front of the real server. Three extend the entries above rather than opening issues of
-their own: the unused `connectionStateTtl`, and connection
-recovery (tier 4); the RTN15h3 stall has since been fixed, as has the fourth, a connection-level ERROR that skipped every failure action,
-has since been fixed. A fifth, the missing channel-level handling for a decode error other
+front of the real server. Two extend the entries above rather than opening issues of
+their own: the unused `connectionStateTtl`, and connection recovery (tier 4). The other two
+have since been fixed: the RTN15h3 stall, and a connection-level ERROR that skipped every
+failure action. A fifth, the missing channel-level handling for a decode error other
 than 40018, is reached there through a genuine server-sent delta rather than through the
 specification's unreachable fixture.
 
