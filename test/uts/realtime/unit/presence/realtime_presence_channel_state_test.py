@@ -33,7 +33,6 @@ from test.uts.helpers.client import (
     realtime_client,
 )
 from test.uts.helpers.clock import FakeClock, advance_to_connection_state, settle
-from test.uts.helpers.deviations import deviation
 from test.uts.helpers.mock_websocket import (
     CONNECTED_MESSAGE_NO_IDLE,
     MockWebSocket,
@@ -402,7 +401,6 @@ async def test_rtl9_presence_attribute():
 
 
 # UTS: realtime/unit/RTL11/queued-presence-fail-detached-0
-@deviation
 async def test_rtl11_queued_presence_fail_detached():
     channel_name = f'test-RTL11-detached-{random_id()}'
     captured_presence = []
@@ -430,6 +428,39 @@ async def test_rtl11_queued_presence_fail_detached():
     with pytest.raises(AblyException) as raised:
         await asyncio.wait_for(
             channel.presence.enter(data='queued-enter'), OPERATION_TIMEOUT)
+
+    assert len(captured_presence) == 0
+    assert raised.value.code is not None
+
+
+# RTP8g: update, enter_client and update_client share the enter path, so DETACHED fails alike
+async def test_rtp8g_update_fails_detached():
+    channel_name = f'test-RTP8g-detached-{random_id()}'
+    captured_presence = []
+
+    mock_ws = MockWebSocket(
+        on_connection_attempt=lambda conn: conn.respond_with_success(CONNECTED_MESSAGE),
+    )
+
+    def on_message_from_client(msg):
+        if msg['action'] == ProtocolMessageAction.ATTACH:
+            mock_ws.send_to_client(attached_message(channel_name))
+        elif msg['action'] == ProtocolMessageAction.DETACH:
+            mock_ws.send_to_client(detached_message(channel_name))
+        elif msg['action'] == ProtocolMessageAction.PRESENCE:
+            captured_presence.append(msg)
+
+    mock_ws.on_message_from_client = on_message_from_client
+    client = await connected_client(mock_ws, client_id='my-client')
+    channel = client.channels.get(channel_name)
+
+    await asyncio.wait_for(channel.attach(), OPERATION_TIMEOUT)
+    await asyncio.wait_for(channel.detach(), OPERATION_TIMEOUT)
+    assert channel.state == ChannelState.DETACHED
+
+    with pytest.raises(AblyException) as raised:
+        await asyncio.wait_for(
+            channel.presence.update(data='queued-update'), OPERATION_TIMEOUT)
 
     assert len(captured_presence) == 0
     assert raised.value.code is not None
