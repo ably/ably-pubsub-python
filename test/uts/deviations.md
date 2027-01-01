@@ -3247,8 +3247,8 @@ The header states how many derived tests there are, how many pass, how many are
 gated and how many cannot run. Those numbers are the check that the file is still
 true: in pytest cases, the gated count must equal the number of failures under
 `RUN_DEVIATIONS=1`, and gated plus unrunnable must equal the number of skips without
-it. As of this writing that is 138 failures, 1623 passes and 27 skips with the variable
-set, and 165 skips and 1623 passes without it, the 1623 being 1475 derived cases and 148
+it. As of this writing that is 136 failures, 1625 passes and 27 skips with the variable
+set, and 163 skips and 1625 passes without it, the 1625 being 1477 derived cases and 148
 harness ones — 130 under `helpers/` and 18 under `objects/helpers/`. Those figures need
 the `submodules` checkout CI makes: without it, three `rest/unit/encoding` tests that read
 the ably-common fixtures skip as well. The tiers are told apart by the junit report's
