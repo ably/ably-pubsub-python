@@ -124,9 +124,35 @@ class EventEmitter:
             raise ValueError("EventEmitter.on(): invalid args")
 
         wrapped_listener = self.__wrap_listener(listener)
-        self.__register(emitter, event, listener, wrapped_listener)
 
-        emitter.once(event, wrapped_listener)
+        def forget():
+            # the registration is spent once it fires: drop it from the registry so it doesn't leak
+            key = (emitter, event, listener)
+            registered = self.__wrapped_listeners.get(key)
+            if registered is not None:
+                try:
+                    registered.remove(once_listener)
+                except ValueError:
+                    pass
+                if not registered:
+                    self.__wrapped_listeners.pop(key, None)
+            try:
+                emitter.remove_listener(event, once_listener)
+            except KeyError:
+                pass
+
+        if is_coroutine_function(listener):
+            async def once_listener(*args, **kwargs):
+                forget()
+                await wrapped_listener(*args, **kwargs)
+        else:
+            def once_listener(*args, **kwargs):
+                forget()
+                wrapped_listener(*args, **kwargs)
+
+        self.__register(emitter, event, listener, once_listener)
+
+        emitter.add_listener(event, once_listener)
 
     def off(self, *args):
         """
@@ -146,15 +172,22 @@ class EventEmitter:
             self.__wrapped_listeners.clear()
             return
         elif _is_all_event_args(*args):
-            event = _all_event
+            # off(listener): remove the listener's registrations for every event, named or not
             listener = args[0]
-            emitter = self.__all_event_emitter
+            for key in [k for k in self.__wrapped_listeners if k[2] == listener]:
+                emitter, event, _ = key
+                for wrapped_listener in self.__wrapped_listeners.pop(key):
+                    try:
+                        emitter.remove_listener(event, wrapped_listener)
+                    except KeyError:
+                        pass
+            return
         elif _is_named_event_args(*args):
             event = args[0]
             listener = args[1]
             emitter = self.__named_event_emitter
         else:
-            raise ValueError("EventEmitter.once(): invalid args")
+            raise ValueError("EventEmitter.off(): invalid args")
 
         wrapped_listeners = self.__wrapped_listeners.pop((emitter, event, listener), None)
 

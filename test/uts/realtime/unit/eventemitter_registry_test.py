@@ -124,3 +124,70 @@ def test_off_catch_all_listener_and_off_without_arguments():
     emitter.on('alpha', listener)
     emitter._emit('alpha', 'a')
     assert received == [('a',), ]
+
+
+def test_once_does_not_leak_registry_entries():
+    emitter = EventEmitter()
+    received = []
+
+    def listener(value):
+        received.append(value)
+
+    for _ in range(1000):
+        emitter.once('alpha', listener)
+        emitter._emit('alpha', 1)
+
+    assert len(received) == 1000
+    registry = emitter._EventEmitter__wrapped_listeners
+    assert sum(len(v) for v in registry.values()) == 0
+    assert len(registry) == 0
+
+
+def test_once_all_events_does_not_leak_registry_entries():
+    emitter = EventEmitter()
+
+    def listener(*args):
+        pass
+
+    for _ in range(10):
+        emitter.once(listener)
+        emitter._emit('alpha', 1)
+
+    assert len(emitter._EventEmitter__wrapped_listeners) == 0
+
+
+def test_off_listener_without_event_removes_named_registrations():
+    emitter = EventEmitter()
+    received = []
+
+    def listener(value):
+        received.append(value)
+
+    emitter.on('alpha', listener)
+    emitter.on('beta', listener)
+    emitter.on(listener)
+    emitter.off(listener)
+
+    emitter._emit('alpha', 'a')
+    emitter._emit('beta', 'b')
+
+    assert received == []
+    assert len(emitter._EventEmitter__wrapped_listeners) == 0
+
+
+def test_off_listener_without_event_keeps_other_listeners():
+    emitter = EventEmitter()
+    received = []
+
+    def listener(value):
+        received.append(('l', value))
+
+    def other(value):
+        received.append(('o', value))
+
+    emitter.on('alpha', listener)
+    emitter.on('alpha', other)
+    emitter.off(listener)
+    emitter._emit('alpha', 1)
+
+    assert received == [('o', 1)]
