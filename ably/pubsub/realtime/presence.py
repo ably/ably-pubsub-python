@@ -258,7 +258,7 @@ class RealtimePresence(EventEmitter):
         if channel.state == ChannelState.ATTACHED:
             # Send immediately
             return await self._send_presence([wire_msg])
-        elif channel.state in [ChannelState.INITIALIZED, ChannelState.DETACHED]:
+        elif channel.state == ChannelState.INITIALIZED:
             # RTP8d: Implicitly attach
             channel._attach_implicitly()
             # Queue the message

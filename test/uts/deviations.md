@@ -1482,24 +1482,6 @@ fix.
 **Status:** open bug. This is the precise failure RTP17h exists to prevent: a dead
 connection's entry pinned under a clientId.
 
-#### A presence action on a DETACHED channel re-attaches instead of failing — 1 test
-
-**Spec points:** RTL11, RTP8g.
-
-A presence action on a DETACHED channel must fail immediately with an `ErrorInfo`, sending
-nothing. `_enter_or_update_client` groups DETACHED with INITIALIZED (`presence.py:258-264`),
-so it starts an implicit `channel.attach()` and queues the message. Measured: the channel
-goes back to ATTACHED and one PRESENCE protocol message leaves the client — and because the
-specification's server does not ACK a PRESENCE, the `enter()` then never returns at all.
-`_leave_client` does not have the same grouping; it raises for INITIALIZED and FAILED and
-queues only for ATTACHING (`presence.py:332-348`), so the SDK is inconsistent with itself.
-
-**Tests affected:** `test_rtl11_queued_presence_fail_detached` — the spec-correct
-`pytest.raises(AblyException)` around a 2 s `asyncio.wait_for` fails with
-`asyncio.exceptions.TimeoutError`, the enter still pending.
-
-**Status:** open bug.
-
 #### A failed automatic re-entry reports the NACK, not the 91004 wrapper — 1 test
 
 **Spec point:** RTP17e.
@@ -2457,13 +2439,6 @@ the sandbox through `uts-proxy`, where the stall is reached from `endpoint='loca
 alone: CONNECTED held for the whole wait, `error_reason is None`, no retry.
 `test/uts/realtime/unit/connection/connection_failures_test.py -k rtn15h3`
 `test/uts/realtime/integration/proxy/connection_resume_test.py -k rtn15h3`
-
-**1.5 A presence action on a DETACHED channel re-attaches and then hangs.** RTL11, RTP8g.
-Both require an immediate error with nothing sent. `_enter_or_update_client` groups DETACHED
-with INITIALIZED (`presence.py:258-264`), starts an implicit attach and queues the message,
-so a PRESENCE goes out and — with no ACK — `enter()` never returns. `_leave_client` does not
-have the grouping, so the SDK is inconsistent with itself.
-`test/uts/realtime/unit/presence/realtime_presence_channel_state_test.py -k rtl11_queued_presence_fail_detached`
 
 ### Tier 2 — the wrong error, or an error where there should be none
 
