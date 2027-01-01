@@ -33,8 +33,8 @@ parametrized over a table of fixtures the specification gives inline; and five
 `objects/unit` tests are parametrized, three over a table and two over the scenarios the
 specification loops through. That turns 1513 derived tests into 1640 pytest cases.
 
-Of **1504 Test IDs, derived as 1513 tests and run as 1640 pytest cases**: 1341 Test IDs
-(1350 tests, 1475 cases) pass, 136 (136 tests, 138 cases) are gated behind
+Of **1504 Test IDs, derived as 1513 tests and run as 1640 pytest cases**: 1343 Test IDs
+(1352 tests, 1477 cases) pass, 134 (134 tests, 136 cases) are gated behind
 `RUN_DEVIATIONS`, and 27 (27 tests, 27 cases) cannot be run at all. The three groups are
 disjoint: two Test IDs have a gated part and a passing part — `TI1`, as two functions, and
 `TO/endpoint-affects-host`, as one parametrized test — and are counted with the gated,
@@ -45,16 +45,16 @@ the Test IDs come from `uts/rest/unit` (531 tests, 564 cases), 486 from
 `uts/rest/integration` (84, 122), 73 from `uts/realtime/integration` (73, 95) and 17 from
 `uts/objects/integration` (17, 29); 8 of the REST integration ids (8, 8), 30 of the
 realtime ones (30, 30) and 5 of the objects ones (5, 5) come from the `proxy` package
-within each. Of the gated Test IDs 63 are REST and 73 realtime, which is 64 REST cases
-and 74 realtime. None of the 339 objects Test IDs is gated or unrunnable.
+within each. Of the gated Test IDs 63 are REST and 71 realtime, which is 64 REST cases
+and 72 realtime. None of the 339 objects Test IDs is gated or unrunnable.
 A further 148 pytest cases cover the harness itself and are not derived from a
 specification: 130 under `helpers/`, for the mocks, and 18 under `objects/helpers/`, for
 the objects builders and the synced-channel mock.
 
-The 123 gated Test IDs that record SDK non-compliance — 123 tests, 125 cases — reduce to
-**51 distinct root causes**, 15 on the REST side and 36 on the realtime side. One further
+The 121 gated Test IDs that record SDK non-compliance — 121 tests, 123 cases — reduce to
+**50 distinct root causes**, 15 on the REST side and 35 on the realtime side. One further
 defect is recorded below with no test of its own, because the specification's test
-cannot discriminate (RTP18a), so the file carries **52 SDK root causes** in all. The
+cannot discriminate (RTP18a), so the file carries **51 SDK root causes** in all. The
 remaining 13 gated Test IDs are specification faults, and reduce to 9. The objects tier
 records no SDK non-compliance; its specification faults are all corrected or worked
 around in tests that pass, and reduce to the seven candidate issues O.1–O.7, none of
