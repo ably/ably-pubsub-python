@@ -1149,9 +1149,10 @@ lists among the errors that must set it.
 **Status:** open bug, and a one-line fix: pass `reason=exception` into the
 `ConnectionStateChange`.
 
-#### `errorReason` is not cleared by a successful reconnect — 1 test
+#### `errorReason` is not cleared by a successful reconnect — 2 tests
 
-**Spec points:** RTN14b (`realtime/proxy/RTN14b/token-error-renew-reconnect-0`), and RTN25
+**Spec points:** RTN14b (`realtime/proxy/RTN14b/token-error-renew-reconnect-0`), RTN15h3
+(`realtime/proxy/RTN15h3/non-token-error-reconnects-0`), and RTN25
 (`realtime/unit/RTN25/error-reason-cleared-on-connect-4`).
 
 `Connection._on_state_update` assigns `__error_reason` only when the incoming change carries
@@ -1181,7 +1182,11 @@ that the first merely permitted.
 
 **Tests affected:**
 `realtime/integration/proxy/connection_open_failures_test.py::test_rtn14b_token_error_renew_reconnect`
-— `assert AblyAuthException() is None`.
+— `assert AblyAuthException() is None`; and
+`realtime/integration/proxy/connection_resume_test.py::test_rtn15h3_non_token_error_reconnects`
+— `assert AblyException() is None` (once the RTN15h3 DISCONNECTED stall is fixed, it
+reconnects through DISCONNECTED -> CONNECTING -> CONNECTED with a resume attempt and fails
+only on the final `error_reason is None` assertion).
 
 **Status:** open bug. Clearing `__error_reason` on entry to CONNECTED closes it, and turns
 the adapted RTN25 unit test round to the specification's option A, so that test's
@@ -2678,14 +2683,16 @@ Adjacent to [#658](https://github.com/ably/ably-python/issues/658), which is the
 of RTP17 automatic re-entry.
 `test/uts/realtime/integration/proxy/presence_reentry_test.py -k rtp17i_reenter_on_non_resumed`
 
-**I.6 `errorReason` survives a successful reconnect, which RTN14b forbids.** RTN14b, RTN25.
+**I.6 `errorReason` survives a successful reconnect, which RTN14b and RTN15h3 forbid.** RTN14b, RTN15h3, RTN25.
 Nothing clears `Connection#errorReason` on entry to CONNECTED: `enact_state_change`
 (`connectionmanager.py:168-169`) writes it only when the state change carries a reason, and
 a successful CONNECTED carries none. After the SDK meets a 40142 opening a connection,
-renews its token and connects, the 40142 is still there. RTN25 permits either reading and
-the unit tier adapts to that; RTN14b does not, which is what makes this a defect rather
-than a choice.
+renews its token and connects, the 40142 is still there; the same happens after an
+injected 80003/500 DISCONNECTED reconnects and resumes. RTN25 permits either reading and
+the unit tier adapts to that; RTN14b and RTN15h3 do not, which is what makes this a defect
+rather than a choice.
 `test/uts/realtime/integration/proxy/connection_open_failures_test.py -k rtn14b`
+`test/uts/realtime/integration/proxy/connection_resume_test.py -k rtn15h3`
 
 ### From the objects derivation
 
