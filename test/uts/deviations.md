@@ -1125,35 +1125,6 @@ and FAILED — closes both.
 
 **Status:** open bug.
 
-#### A DISCONNECTED carrying a 5xx with no fallback hosts stalls the connection — 2 tests
-
-**Spec point:** RTN15h3.
-
-A DISCONNECTED whose error is not a token error must trigger an immediate reconnect with a
-resume attempt. Instead nothing happens at all: the connection stays CONNECTED, no further
-attempt is made, no state change is emitted, and the client is left believing it is
-connected to a socket the server has closed.
-
-`ConnectionManager.on_disconnected` (`connectionmanager.py:437-450`) routes any
-`500 <= status_code <= 504` to RTN17f1's fallback-host path. With `self.__fallback_hosts`
-empty it logs "No fallback host to try for disconnected protocol message" and falls out of
-the `if`/`elif` chain **without calling `notify_state`**. There is no path back to
-DISCONNECTED. Any client with no fallback hosts — a custom endpoint, a local cluster, or
-the empty list these unit tests use — is stranded. The specification's own fixture uses
-`code: 80003, statusCode: 503`.
-
-**Tests affected:** `test_rtn15h3_non_token_error_resume` —
-`Timed out waiting for connection state connecting; it was connected` — and
-`realtime/integration/proxy/connection_resume_test.py::test_rtn15h3_non_token_error_reconnects`,
-which reaches the same place through a real transport. Measured there: an injected
-`{action: 6, error: {code: 80003, statusCode: 500}}` followed by a socket close produces
-**no state change at all**, CONNECTED being held for the whole ten-second wait with
-`error_reason is None`, while the proxy log records `ws_disconnect initiator=proxy`. What
-empties `__fallback_hosts` in that test is `endpoint='localhost'` (REC2c2), so the
-stranding is reached from an ordinary client configuration rather than from a test fixture.
-
-**Status:** open bug. This is the most serious connection-level defect found.
-
 #### The UPDATE event drops the CONNECTED message's error — 1 test
 
 **Spec point:** RTN24.
@@ -1178,9 +1149,10 @@ lists among the errors that must set it.
 **Status:** open bug, and a one-line fix: pass `reason=exception` into the
 `ConnectionStateChange`.
 
-#### `errorReason` is not cleared by a successful reconnect — 1 test
+#### `errorReason` is not cleared by a successful reconnect — 2 tests
 
-**Spec points:** RTN14b (`realtime/proxy/RTN14b/token-error-renew-reconnect-0`), and RTN25
+**Spec points:** RTN14b (`realtime/proxy/RTN14b/token-error-renew-reconnect-0`), RTN15h3
+(`realtime/proxy/RTN15h3/non-token-error-reconnects-0`), and RTN25
 (`realtime/unit/RTN25/error-reason-cleared-on-connect-4`).
 
 `Connection._on_state_update` assigns `__error_reason` only when the incoming change carries
@@ -1210,7 +1182,11 @@ that the first merely permitted.
 
 **Tests affected:**
 `realtime/integration/proxy/connection_open_failures_test.py::test_rtn14b_token_error_renew_reconnect`
-— `assert AblyAuthException() is None`.
+— `assert AblyAuthException() is None`; and
+`realtime/integration/proxy/connection_resume_test.py::test_rtn15h3_non_token_error_reconnects`
+— `assert AblyException() is None` (once the RTN15h3 DISCONNECTED stall is fixed, it
+reconnects through DISCONNECTED -> CONNECTING -> CONNECTED with a resume attempt and fails
+only on the final `error_reason is None` assertion).
 
 **Status:** open bug. Clearing `__error_reason` on entry to CONNECTED closes it, and turns
 the adapted RTN25 unit test round to the specification's option A, so that test's
@@ -2052,7 +2028,6 @@ pseudocode is not mistaken for non-compliance.
 | CHM2 | Missing metrics default to 0 | `ChannelMetrics.from_dict` uses a bare `obj.get(name)`, so any omitted metric parses as `None` | Open bug, broader than CHM2g/h |
 | CHM2g, CHM2h | `objectPublishers` and `objectSubscribers` on `ChannelMetrics` | Neither is modelled, so both are dropped on parsing. The test asserts their absence, and turns red once they are added | Open bug |
 | TO3l8, CD2c | `maxMessageSize` is a client option, default 65536, which `connectionDetails.maxMessageSize` overrides for realtime publishes | The option and its default match, and REST and realtime publishes both measure per TM6 and raise 40009. `ConnectionDetails.from_dict` does not parse `maxMessageSize`, so a realtime publish is checked against the client option alone. No test asserts CD2c; `test_rtn24_connection_details_override` sends the field and reads back only the details ably-python parses | Open bug, CD2c only |
-| RTN15, RTN23 | A DISCONNECTED `ErrorInfo` needs no `statusCode` | `ConnectionManager.on_disconnected` evaluates `exception.status_code >= 500` unguarded, so a DISCONNECTED whose error omits `statusCode` raises `TypeError` in a task whose exception is only logged, and the connection silently stays CONNECTED. `DISCONNECTED_MESSAGE` supplies 400 | Open bug |
 | TO3l4, TO3l5 | `httpRequestTimeout` defaults to 10000 and `httpMaxRetryCount` to 3 on the options object | Both are defaulted on `Options`. `http_max_retry_count` reads back as 3 and matches; `http_request_timeout_seconds` reads back as 10, the same default in the seconds ably-python's timing options take | Intentional: see *Timing options are seconds, and named for it* |
 | RTC7 (TO3l3, TO3l4) | `client.options.httpOpenTimeout == 4000` and `httpRequestTimeout == 10000`, with the three realtime timeouts at 10000, 15000 and 30000 | `http_open_timeout_seconds == 4` and `http_request_timeout_seconds == 10`, and `realtime_request_timeout_seconds == 10`, `disconnected_retry_timeout_seconds == 15` and `suspended_retry_timeout_seconds == 30`: the same defaults, in seconds | Intentional: see *Timing options are seconds, and named for it* |
 | RTC1f | a `transportParams` boolean appears as `"true"` / `"false"` | `True` / `False`, because `WebSocketTransport.connect` builds the query string with `urllib.parse.urlencode`, which renders each value through `str()` (`websockettransport.py:89`). Integers are unaffected | Open bug. A caller can pass the strings directly, but a bool is what the spec's Stringifiable type admits |
@@ -2446,18 +2421,6 @@ RUN_DEVIATIONS=1 uv run --frozen --extra crypto --extra dev pytest
 
 ### Tier 1 — the application stops
 
-**1.1 A DISCONNECTED carrying a 5xx strands a client that has no fallback hosts.**
-RTN15h3. The spec requires an immediate reconnect with a resume; the SDK does nothing at
-all — no state change, no retry, and the client goes on believing it is connected to a
-socket the server has closed. `on_disconnected` (`connectionmanager.py:437-450`) routes
-500–504 to the fallback path and, with an empty fallback list, logs and falls out of the
-`if`/`elif` chain without calling `notify_state`. Any client with a custom endpoint, a local
-cluster, or `fallback_hosts=[]` is affected, and there is no way back. Confirmed against
-the sandbox through `uts-proxy`, where the stall is reached from `endpoint='localhost'`
-alone: CONNECTED held for the whole wait, `error_reason is None`, no retry.
-`test/uts/realtime/unit/connection/connection_failures_test.py -k rtn15h3`
-`test/uts/realtime/integration/proxy/connection_resume_test.py -k rtn15h3`
-
 **1.5 A presence action on a DETACHED channel re-attaches and then hangs.** RTL11, RTP8g.
 Both require an immediate error with nothing sent. `_enter_or_update_client` groups DETACHED
 with INITIALIZED (`presence.py:258-264`), starts an implicit attach and queues the message,
@@ -2692,10 +2655,10 @@ there should be none — and so is I.6; I.5 is tier 3, a presence member silentl
 set with nothing to report it.
 
 The realtime integration tier also put four defects the unit tier had already recorded in
-front of the real server. Three extend the entries above rather than opening issues of
-their own: the RTN15h3 stall (1.1), the unused `connectionStateTtl`, and connection
-recovery (tier 4); the fourth, a connection-level ERROR that skipped every failure action,
-has since been fixed. A fifth, the missing channel-level handling for a decode error other
+front of the real server. Two extend the entries above rather than opening issues of
+their own: the unused `connectionStateTtl`, and connection recovery (tier 4). The other two
+have since been fixed: the RTN15h3 stall, and a connection-level ERROR that skipped every
+failure action. A fifth, the missing channel-level handling for a decode error other
 than 40018, is reached there through a genuine server-sent delta rather than through the
 specification's unreachable fixture.
 
@@ -2720,14 +2683,16 @@ Adjacent to [#658](https://github.com/ably/ably-python/issues/658), which is the
 of RTP17 automatic re-entry.
 `test/uts/realtime/integration/proxy/presence_reentry_test.py -k rtp17i_reenter_on_non_resumed`
 
-**I.6 `errorReason` survives a successful reconnect, which RTN14b forbids.** RTN14b, RTN25.
+**I.6 `errorReason` survives a successful reconnect, which RTN14b and RTN15h3 forbid.** RTN14b, RTN15h3, RTN25.
 Nothing clears `Connection#errorReason` on entry to CONNECTED: `enact_state_change`
 (`connectionmanager.py:168-169`) writes it only when the state change carries a reason, and
 a successful CONNECTED carries none. After the SDK meets a 40142 opening a connection,
-renews its token and connects, the 40142 is still there. RTN25 permits either reading and
-the unit tier adapts to that; RTN14b does not, which is what makes this a defect rather
-than a choice.
+renews its token and connects, the 40142 is still there; the same happens after an
+injected 80003/500 DISCONNECTED reconnects and resumes. RTN25 permits either reading and
+the unit tier adapts to that; RTN14b and RTN15h3 do not, which is what makes this a defect
+rather than a choice.
 `test/uts/realtime/integration/proxy/connection_open_failures_test.py -k rtn14b`
+`test/uts/realtime/integration/proxy/connection_resume_test.py -k rtn15h3`
 
 ### From the objects derivation
 
@@ -2945,14 +2910,11 @@ tests are skipped for that reason already.
 ### A DISCONNECTED template carries a status code the specification omits
 
 `mock_websocket.md` writes `DISCONNECTED_MESSAGE` with an `ErrorInfo` of
-`code` and `message` only. `ConnectionManager.on_disconnected` reads
-`exception.status_code` and compares it against 500 without guarding, so a
-DISCONNECTED with no `statusCode` raises `TypeError` inside a task whose
-exception is only logged — the same silent hang as a frame that will not
-decode.
+`code` and `message` only. `ConnectionManager.on_disconnected` now tolerates
+a DISCONNECTED with no `statusCode` (and one with no error at all) and
+reconnects.
 
-The template supplies `statusCode: 400`, the status Ably sends with 80003. The
-unguarded comparison is recorded above; a
+The template supplies `statusCode: 400`, the status Ably sends with 80003. A
 specification that is about a DISCONNECTED without a status code sends its own
 message rather than the template.
 

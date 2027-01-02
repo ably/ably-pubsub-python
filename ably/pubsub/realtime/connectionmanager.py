@@ -446,27 +446,28 @@ class ConnectionManager(EventEmitter):
 
         self.ably.channels._on_connected()
 
-    async def on_disconnected(self, exception: AblyException) -> None:
+    async def on_disconnected(self, exception: AblyException | None) -> None:
         # RTN15h
         if self.transport:
             await self.transport.dispose()
-        if exception:
-            status_code = exception.status_code
-            if status_code >= 500 and status_code <= 504:  # RTN17f1
-                if len(self.__fallback_hosts) > 0:
-                    try:
-                        await self.connect_with_fallback_hosts(self.__fallback_hosts)
-                    except Exception as e:
-                        self.notify_state(self.__fail_state, reason=e)
-                    return
-                else:
-                    log.info("No fallback host to try for disconnected protocol message")
-            elif is_token_error(exception):
-                await self.on_token_error(exception)
-            else:
-                self.notify_state(ConnectionState.DISCONNECTED, exception)
-        else:
+        if exception and is_token_error(exception):
+            await self.on_token_error(exception)
+            return
+        status_code = exception.status_code if exception else None
+        if status_code is not None and 500 <= status_code <= 504:  # RTN17f1
+            if len(self.__fallback_hosts) > 0:
+                try:
+                    failure = await self.connect_with_fallback_hosts(self.__fallback_hosts)
+                except Exception as e:
+                    failure = e
+                if failure is not None:
+                    self.notify_state(self.__fail_state, reason=failure)
+                return
+            log.info("No fallback host to try for disconnected protocol message")
+        elif exception is None:
             log.warning("DISCONNECTED message received without error")
+        # RTN15h3: any other DISCONNECTED leaves the connection, so reconnect (with resume)
+        self.notify_state(ConnectionState.DISCONNECTED, exception)
 
     async def on_token_error(self, exception: AblyException) -> None:
         if self.__error_reason is None or not is_token_error(self.__error_reason):
